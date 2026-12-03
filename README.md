@@ -135,7 +135,7 @@ vacuum: vacuum.omni
 **Clean.** The row next to the map chooses what Start does.
 
 1. Home starts a full-home clean.
-2. Rooms: tap rooms in the order you want them cleaned. A number badge shows that order. Tap a room again to drop it. Each selected room can be Vacuum, Mop, or Vacuum and mop, with its own suction, mop level, and 1 or 2 passes. 2 passes is the cross pattern from the app.
+2. Rooms: tap rooms in the order you want them cleaned. A number badge shows that order. Tap a room again to drop it. Each selected room can be Vacuum, Mop, or Vacuum and mop, with its own suction, mop level, and 1 or 2 passes. 2 passes is the cross pattern from the app. A room that is (almost) fully covered by a no-mop zone only offers Vacuum.
 3. Area: drag a rectangle on the map. Drag again to add another area — each one gets a × in its top-right corner to remove it. All the areas share one Vacuum / Mop / Vacuum and mop setting, with 1 or 2 passes, and Start cleans them in one job.
 
 Vacuum hides the mop level. Mop hides suction. Vacuum and mop shows both. Home has the same pass control, plus an edge-hugging mop toggle.

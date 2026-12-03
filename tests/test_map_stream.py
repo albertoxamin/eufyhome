@@ -3,7 +3,11 @@ import json
 import pytest
 
 from custom_components.eufy_clean.api.map_stream import (
+    MapData,
+    MapFrame,
     MapStreamHandler,
+    picture_hit,
+    room_no_mop_coverage,
     try_extract_path_points,
 )
 from custom_components.eufy_clean.api.proto_utils import encode_varint
@@ -149,3 +153,88 @@ def test_pose_after_stored_path_points_places_the_robot():
         handler.handle_biz_payload(_biz(POSE_CHANNEL, frame))
 
     assert handler.robot_pixel is not None
+
+
+# --- Room no-mop coverage -------------------------------------------------
+
+_ROOM_W = 10
+_ROOM_H = 10
+_ROOM_RES = 5
+
+
+def _room_map_data(ban_mop_zones=None):
+    """10x10 map: room 1 on x 0..4, room 2 on x 5..9, 5 cm pixels."""
+    pixels = bytes(
+        ((1 if x < 5 else 2) << 2) for _y in range(_ROOM_H) for x in range(_ROOM_W)
+    )
+    return MapData(
+        raw_pixels=b"\x00" * (_ROOM_W * _ROOM_H),
+        width=_ROOM_W,
+        height=_ROOM_H,
+        origin_x=0,
+        origin_y=0,
+        resolution=_ROOM_RES,
+        room_pixels=pixels,
+        room_outline_width=_ROOM_W,
+        room_outline_height=_ROOM_H,
+        room_outline_origin_x=0,
+        room_outline_origin_y=0,
+        room_names={1: "Kitchen", 2: "Lounge"},
+        ban_mop_zones=ban_mop_zones or [],
+    )
+
+
+def _room_frame():
+    return MapFrame(
+        scale=1.0,
+        rotation=0,
+        pre_w=_ROOM_W,
+        pre_h=_ROOM_H,
+        crop_left=0,
+        crop_top=0,
+        image_w=_ROOM_W,
+        image_h=_ROOM_H,
+        origin_x=0,
+        origin_y=0,
+        resolution=_ROOM_RES,
+        src_w=_ROOM_W,
+        src_h=_ROOM_H,
+    )
+
+
+def test_room_fully_covered_by_ban_mop_zone():
+    # Quad covers world x 0..24 cm (pixels 0..4) and y 0..50 cm: all of room 1.
+    data = _room_map_data([[(0, 0), (24, 0), (24, 50), (0, 50)]])
+    assert room_no_mop_coverage(data, 1) == pytest.approx(1.0)
+    assert room_no_mop_coverage(data, 2) == pytest.approx(0.0)
+
+
+def test_room_partly_covered_by_ban_mop_zone():
+    # Quad covers world x 0..15 cm (pixels 0..2): 30 of room 1's 50 pixels.
+    data = _room_map_data([[(0, 0), (15, 0), (15, 50), (0, 50)]])
+    assert room_no_mop_coverage(data, 1) == pytest.approx(0.6)
+
+
+def test_room_no_mop_coverage_without_zones_or_room():
+    assert room_no_mop_coverage(_room_map_data(), 1) == pytest.approx(0.0)
+    data = _room_map_data([[(0, 0), (24, 0), (24, 50), (0, 50)]])
+    assert room_no_mop_coverage(data, 3) == pytest.approx(0.0)
+    assert room_no_mop_coverage(data, 0) == pytest.approx(0.0)
+
+
+def test_picture_hit_flags_fully_no_mop_room():
+    data = _room_map_data([[(0, 0), (24, 0), (24, 50), (0, 50)]])
+    hit = picture_hit(data, _room_frame(), 0.25, 0.45)
+    assert hit["room_id"] == 1
+    assert hit["room_name"] == "Kitchen"
+    assert hit["room_no_mop"] is True
+
+    hit = picture_hit(data, _room_frame(), 0.75, 0.45)
+    assert hit["room_id"] == 2
+    assert hit["room_no_mop"] is False
+
+
+def test_picture_hit_without_ban_mop_zones_never_flags_no_mop():
+    hit = picture_hit(_room_map_data(), _room_frame(), 0.25, 0.45)
+    assert hit["room_id"] == 1
+    assert hit["room_no_mop"] is False

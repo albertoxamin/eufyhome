@@ -726,6 +726,53 @@ def picture_zone_boxes(map_data: MapData, frame: MapFrame) -> dict[str, list[dic
     }
 
 
+# A room counts as no-mop when at least this share of its pixels lies
+# inside a ban-mop zone. Hand-drawn zones never line up exactly with room
+# edges and doorways, so a strict 1.0 would almost never trigger.
+_NO_MOP_COVERAGE_THRESHOLD = 0.95
+
+
+def _point_in_quad(x: float, y: float, quad: list[tuple[int, int]]) -> bool:
+    """Even-odd ray casting: True when (x, y) lies inside the quad."""
+    inside = False
+    count = len(quad)
+    for i in range(count):
+        x1, y1 = quad[i]
+        x2, y2 = quad[(i + 1) % count]
+        if (y1 > y) != (y2 > y):
+            x_int = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+            if x_int > x:
+                inside = not inside
+    return inside
+
+
+def room_no_mop_coverage(map_data: MapData, room_id: int) -> float:
+    """Fraction of a room's pixels covered by ban-mop zones, 0.0 when unknown.
+
+    Rooms come from the RoomOutline mask and ban-mop zones are quads in
+    centimetres, so each room pixel is converted to centimetres and tested
+    against the quads.
+    """
+    if room_id <= 0 or not map_data.ban_mop_zones:
+        return 0.0
+    res = map_data.resolution or 5
+    total = 0
+    covered = 0
+    for my in range(map_data.height):
+        for mx in range(map_data.width):
+            rid, _ = _room_mask_at(map_data, mx, my)
+            if rid != room_id:
+                continue
+            total += 1
+            wx = map_data.origin_x + mx * res
+            wy = map_data.origin_y + my * res
+            if any(_point_in_quad(wx, wy, quad) for quad in map_data.ban_mop_zones):
+                covered += 1
+    if total == 0:
+        return 0.0
+    return covered / total
+
+
 def picture_hit(map_data: MapData, frame: MapFrame, nx: float, ny: float) -> dict[str, Any]:
     """Room and zone under one picture point."""
     room_id = picture_room_id(map_data, frame, nx, ny)
@@ -753,6 +800,8 @@ def picture_hit(map_data: MapData, frame: MapFrame, nx: float, ny: float) -> dic
         "room_name": map_data.room_names.get(room_id, ""),
         "zone_kind": kind,
         "zone_index": index,
+        "room_no_mop": room_id > 0
+        and room_no_mop_coverage(map_data, room_id) >= _NO_MOP_COVERAGE_THRESHOLD,
     }
 
 

@@ -373,12 +373,18 @@ class EufyCleanMapCard extends HTMLElement {
       head.className = "line";
       head.append(name, times(job));
       if (this._mode !== "home") {
+        if (job.no_mop) {
+          job.kind = "vacuum";
+        }
+        const cleanOptions = job.no_mop
+          ? [["vacuum", "vacuum.webp", "Vacuum"]]
+          : [
+              ["vacuum", "vacuum.webp", "Vacuum"],
+              ["mop", "mop.webp", "Mop"],
+              ["both", "both.webp", "Vacuum and mop"],
+            ];
         head.append(this._labeled("Clean", this._picks(
-          [
-            ["vacuum", "vacuum.webp", "Vacuum"],
-            ["mop", "mop.webp", "Mop"],
-            ["both", "both.webp", "Vacuum and mop"],
-          ],
+          cleanOptions,
           job.kind,
           (value) => {
             job.kind = value;
@@ -506,7 +512,8 @@ class EufyCleanMapCard extends HTMLElement {
         name: body.room_name || "",
         x: point[0],
         y: point[1],
-        kind: "both",
+        no_mop: body.room_no_mop === true,
+        kind: body.room_no_mop ? "vacuum" : "both",
         suction: "standard",
         mop: "medium",
         times: 1,

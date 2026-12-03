@@ -129,7 +129,7 @@ async def async_register_map_card(hass: HomeAssistant) -> None:
             ),
         ]
     )
-    add_extra_js_url(hass, "/eufy_clean/eufy-clean-map-card.js?v=8")
+    add_extra_js_url(hass, "/eufy_clean/eufy-clean-map-card.js?v=9")
     hass.data.setdefault(DOMAIN, {})[_CARD_KEY] = True
 
 
