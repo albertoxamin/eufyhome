@@ -7,21 +7,23 @@ from typing import Any
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api.controllers import BaseDevice
-from .const import DOMAIN, EUFY_CLEAN_DEVICES, MANUFACTURER
+from .const import DOMAIN
 from .coordinator import EufyCleanDataUpdateCoordinator
+from .entity import build_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
 
 def _generic_room_name(name: str, room_id: int) -> bool:
     return name.strip().lower() == f"room {room_id}"
+
 
 # Cleaning type options
 CLEAN_TYPE_OPTIONS = {
@@ -54,7 +56,7 @@ async def async_setup_entry(
     coordinator: EufyCleanDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
 
     entities = []
-    for device_id, device in coordinator.devices.items():
+    for device in coordinator.devices.values():
         # Only add these for devices with novel API (mopping support)
         if device.is_novel_api:
             # Clean type and mop level when API reports support (from DPS) or model fallback
@@ -75,6 +77,7 @@ class EufyCleanTypeSelect(
     _attr_has_entity_name = True
     _attr_name = "Clean Type"
     _attr_icon = "mdi:vacuum"
+    _attr_entity_category = EntityCategory.CONFIG
     _attr_options = list(CLEAN_TYPE_OPTIONS.values())
 
     def __init__(
@@ -86,40 +89,61 @@ class EufyCleanTypeSelect(
         super().__init__(coordinator)
         self._device = device
         self._attr_unique_id = f"{device.device_id}_clean_type"
-        self._current_option = "Sweep and Mop"
+        self._optimistic_option: str | None = None
+        self._device_update_callback = self._handle_device_update
 
-        model_name = EUFY_CLEAN_DEVICES.get(device.device_model, device.device_model)
+        self._attr_device_info = build_device_info(device)
 
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.device_id)},
-            name=device.device_name or f"Eufy {model_name}",
-            manufacturer=MANUFACTURER,
-            model=model_name,
-            sw_version=device.device_model,
-        )
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to live device updates."""
+        await super().async_added_to_hass()
+        self._device.add_update_callback(self._device_update_callback)
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Unsubscribe from live device updates."""
+        self._device.remove_update_callback(self._device_update_callback)
+        await super().async_will_remove_from_hass()
+
+    def _handle_device_update(self) -> None:
+        """Refresh when DPS updates arrive via MQTT."""
+        if self._device.get_clean_type() is not None:
+            self._optimistic_option = None
+        self.async_write_ha_state()
 
     @property
     def current_option(self) -> str | None:
-        """Return the current option."""
-        return self._current_option
+        """Return the current option synced from the vacuum."""
+        key: str | None = None
+        if self.coordinator.data and self._device.device_id in self.coordinator.data:
+            key = self.coordinator.data[self._device.device_id].get("clean_type")
+        if key is None:
+            key = self._device.get_clean_type()
+        if key in CLEAN_TYPE_OPTIONS:
+            return CLEAN_TYPE_OPTIONS[key]
+        return self._optimistic_option
 
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
-        # Find the key for the option
-        option_key = None
-        for key, value in CLEAN_TYPE_OPTIONS.items():
-            if value == option:
-                option_key = key
-                break
-
+        option_key = next(
+            (key for key, value in CLEAN_TYPE_OPTIONS.items() if value == option),
+            None,
+        )
         if option_key:
             await self._device.set_clean_type(option_key)
-            self._current_option = option
+            self._optimistic_option = option
             self.async_write_ha_state()
+            await self.coordinator.async_request_refresh()
 
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
+        if (
+            self.coordinator.data
+            and self._device.device_id in self.coordinator.data
+            and self.coordinator.data[self._device.device_id].get("clean_type")
+            is not None
+        ):
+            self._optimistic_option = None
         self.async_write_ha_state()
 
 
@@ -131,6 +155,7 @@ class EufyMopLevelSelect(
     _attr_has_entity_name = True
     _attr_name = "Mop Water Level"
     _attr_icon = "mdi:water"
+    _attr_entity_category = EntityCategory.CONFIG
     _attr_options = list(MOP_LEVEL_OPTIONS.values())
 
     def __init__(
@@ -142,39 +167,61 @@ class EufyMopLevelSelect(
         super().__init__(coordinator)
         self._device = device
         self._attr_unique_id = f"{device.device_id}_mop_level"
-        self._current_option = "Medium"
+        self._optimistic_option: str | None = None
+        self._device_update_callback = self._handle_device_update
 
-        model_name = EUFY_CLEAN_DEVICES.get(device.device_model, device.device_model)
+        self._attr_device_info = build_device_info(device)
 
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.device_id)},
-            name=device.device_name or f"Eufy {model_name}",
-            manufacturer=MANUFACTURER,
-            model=model_name,
-            sw_version=device.device_model,
-        )
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to live device updates."""
+        await super().async_added_to_hass()
+        self._device.add_update_callback(self._device_update_callback)
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Unsubscribe from live device updates."""
+        self._device.remove_update_callback(self._device_update_callback)
+        await super().async_will_remove_from_hass()
+
+    def _handle_device_update(self) -> None:
+        """Refresh when DPS updates arrive via MQTT."""
+        if self._device.get_mop_level() is not None:
+            self._optimistic_option = None
+        self.async_write_ha_state()
 
     @property
     def current_option(self) -> str | None:
-        """Return the current option."""
-        return self._current_option
+        """Return the current option synced from the vacuum."""
+        key: str | None = None
+        if self.coordinator.data and self._device.device_id in self.coordinator.data:
+            key = self.coordinator.data[self._device.device_id].get("mop_level")
+        if key is None:
+            key = self._device.get_mop_level()
+        if key in MOP_LEVEL_OPTIONS:
+            return MOP_LEVEL_OPTIONS[key]
+        return self._optimistic_option
 
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
-        option_key = None
-        for key, value in MOP_LEVEL_OPTIONS.items():
-            if value == option:
-                option_key = key
-                break
-
+        option_key = next(
+            (key for key, value in MOP_LEVEL_OPTIONS.items() if value == option),
+            None,
+        )
         if option_key:
             await self._device.set_mop_level(option_key)
-            self._current_option = option
+            self._optimistic_option = option
             self.async_write_ha_state()
+            await self.coordinator.async_request_refresh()
 
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
+        if (
+            self.coordinator.data
+            and self._device.device_id in self.coordinator.data
+            and self.coordinator.data[self._device.device_id].get("mop_level")
+            is not None
+        ):
+            self._optimistic_option = None
         self.async_write_ha_state()
 
 
@@ -186,6 +233,7 @@ class EufyCleanExtentSelect(
     _attr_has_entity_name = True
     _attr_name = "Clean Intensity"
     _attr_icon = "mdi:speedometer"
+    _attr_entity_category = EntityCategory.CONFIG
     _attr_options = list(CLEAN_EXTENT_OPTIONS.values())
 
     def __init__(
@@ -197,45 +245,65 @@ class EufyCleanExtentSelect(
         super().__init__(coordinator)
         self._device = device
         self._attr_unique_id = f"{device.device_id}_clean_extent"
-        self._current_option = "Standard"
+        self._optimistic_option: str | None = None
+        self._device_update_callback = self._handle_device_update
 
-        model_name = EUFY_CLEAN_DEVICES.get(device.device_model, device.device_model)
+        self._attr_device_info = build_device_info(device)
 
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.device_id)},
-            name=device.device_name or f"Eufy {model_name}",
-            manufacturer=MANUFACTURER,
-            model=model_name,
-            sw_version=device.device_model,
-        )
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to live device updates."""
+        await super().async_added_to_hass()
+        self._device.add_update_callback(self._device_update_callback)
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Unsubscribe from live device updates."""
+        self._device.remove_update_callback(self._device_update_callback)
+        await super().async_will_remove_from_hass()
+
+    def _handle_device_update(self) -> None:
+        """Refresh when DPS updates arrive via MQTT."""
+        if self._device.get_clean_extent() is not None:
+            self._optimistic_option = None
+        self.async_write_ha_state()
 
     @property
     def current_option(self) -> str | None:
-        """Return the current option."""
-        return self._current_option
+        """Return the current option synced from the vacuum."""
+        key: str | None = None
+        if self.coordinator.data and self._device.device_id in self.coordinator.data:
+            key = self.coordinator.data[self._device.device_id].get("clean_extent")
+        if key is None:
+            key = self._device.get_clean_extent()
+        if key in CLEAN_EXTENT_OPTIONS:
+            return CLEAN_EXTENT_OPTIONS[key]
+        return self._optimistic_option
 
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
-        option_key = None
-        for key, value in CLEAN_EXTENT_OPTIONS.items():
-            if value == option:
-                option_key = key
-                break
-
+        option_key = next(
+            (key for key, value in CLEAN_EXTENT_OPTIONS.items() if value == option),
+            None,
+        )
         if option_key:
             await self._device.set_clean_extent(option_key)
-            self._current_option = option
+            self._optimistic_option = option
             self.async_write_ha_state()
+            await self.coordinator.async_request_refresh()
 
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
+        if (
+            self.coordinator.data
+            and self._device.device_id in self.coordinator.data
+            and self.coordinator.data[self._device.device_id].get("clean_extent")
+            is not None
+        ):
+            self._optimistic_option = None
         self.async_write_ha_state()
 
 
-class EufyRoomSelect(
-    CoordinatorEntity[EufyCleanDataUpdateCoordinator], SelectEntity
-):
+class EufyRoomSelect(CoordinatorEntity[EufyCleanDataUpdateCoordinator], SelectEntity):
     """Select a room segment to clean."""
 
     _attr_has_entity_name = True
@@ -258,15 +326,7 @@ class EufyRoomSelect(
         self._room_store: Store | None = None
         self._device_update_callback = self._handle_device_update
 
-        model_name = EUFY_CLEAN_DEVICES.get(device.device_model, device.device_model)
-
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.device_id)},
-            name=device.device_name or f"Eufy {model_name}",
-            manufacturer=MANUFACTURER,
-            model=model_name,
-            sw_version=device.device_model,
-        )
+        self._attr_device_info = build_device_info(device)
         self._refresh_room_options()
 
     async def async_added_to_hass(self) -> None:

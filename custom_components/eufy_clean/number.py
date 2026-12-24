@@ -6,14 +6,15 @@ import logging
 
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api.controllers import BaseDevice
-from .const import DOMAIN, EUFY_CLEAN_DEVICES, MANUFACTURER
+from .const import DOMAIN
 from .coordinator import EufyCleanDataUpdateCoordinator
+from .entity import build_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ async def async_setup_entry(
     coordinator: EufyCleanDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
 
     entities = []
-    for device_id, device in coordinator.devices.items():
+    for device in coordinator.devices.values():
         # Volume DPS (161) is only available on novel API devices
         if device.is_novel_api:
             entities.append(EufyCleanVolumeNumber(coordinator, device))
@@ -43,6 +44,7 @@ class EufyCleanVolumeNumber(
     _attr_has_entity_name = True
     _attr_name = "Volume"
     _attr_icon = "mdi:volume-high"
+    _attr_entity_category = EntityCategory.CONFIG
     _attr_native_min_value = 0
     _attr_native_max_value = 100
     _attr_native_step = 1
@@ -57,16 +59,7 @@ class EufyCleanVolumeNumber(
         super().__init__(coordinator)
         self._device = device
         self._attr_unique_id = f"{device.device_id}_volume"
-
-        model_name = EUFY_CLEAN_DEVICES.get(device.device_model, device.device_model)
-
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.device_id)},
-            name=device.device_name or f"Eufy {model_name}",
-            manufacturer=MANUFACTURER,
-            model=model_name,
-            sw_version=device.device_model,
-        )
+        self._attr_device_info = build_device_info(device)
 
     @property
     def native_value(self) -> float | None:

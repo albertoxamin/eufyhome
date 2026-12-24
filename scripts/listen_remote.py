@@ -14,7 +14,6 @@ import base64
 import json
 import sys
 import tempfile
-import threading
 import time
 
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent))
@@ -90,9 +89,10 @@ def main() -> None:
     files = []
     if cert_pem and private_key:
         for suffix, body in ((".pem", cert_pem), (".key", private_key)):
-            handle = tempfile.NamedTemporaryFile(mode="w", suffix=suffix, delete=False)
-            handle.write(body)
-            handle.close()
+            with tempfile.NamedTemporaryFile(
+                mode="w", suffix=suffix, delete=False
+            ) as handle:
+                handle.write(body)
             files.append(handle.name)
         client.tls_set(certfile=files[0], keyfile=files[1])
         client.tls_insecure_set(True)
@@ -139,7 +139,9 @@ def main() -> None:
         if not isinstance(data, dict):
             print(f"{kind} {_preview(data)}")
             return
-        interesting = {k: v for k, v in data.items() if str(k) in {"152", "155", "151", "3"}}
+        interesting = {
+            k: v for k, v in data.items() if str(k) in {"152", "155", "151", "3"}
+        }
         shown = interesting or data
         parts = []
         for key, value in shown.items():

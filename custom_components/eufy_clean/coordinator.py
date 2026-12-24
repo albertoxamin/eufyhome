@@ -6,14 +6,16 @@ import logging
 from datetime import timedelta
 from typing import Any
 
-import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .api import EufyCleanApi
+from .api import EufyCleanApi, EufyCleanAuthError
 from .api.controllers import BaseDevice, CloudDevice, MqttDevice
+from .api.map_stream import preload_bundled_icons
 from .const import CONF_MAP_ROTATION, DEFAULT_MAP_ROTATION, DOMAIN, UPDATE_INTERVAL
 
 _LOGGER = logging.getLogger(__name__)
@@ -38,15 +40,38 @@ class EufyCleanDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.api = api
         self.entry = entry
         self.devices: dict[str, BaseDevice] = {}
-        self._session: aiohttp.ClientSession | None = None
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch data from Eufy Clean API."""
         try:
+            # Fetch each device list once per poll instead of once per vacuum.
+            mqtt_dps_by_id: dict[str, dict[str, Any]] = {}
+            if any(isinstance(d, MqttDevice) for d in self.devices.values()):
+                for dev in await self.api.get_mqtt_devices():
+                    dev_id = dev.get("device_sn", dev.get("id", ""))
+                    if dev_id:
+                        mqtt_dps_by_id[dev_id] = dev.get("dps", {})
+
+            cloud_dps_by_id: dict[str, dict[str, Any]] = {}
+            if any(isinstance(d, CloudDevice) for d in self.devices.values()):
+                for dev in await self.api.get_cloud_devices():
+                    dev_id = dev.get("id", "")
+                    if dev_id:
+                        cloud_dps_by_id[dev_id] = dev.get("dps", {})
+
             # Update all devices
             for device_id, device in self.devices.items():
                 try:
-                    await device.update()
+                    if isinstance(device, MqttDevice) and device_id in mqtt_dps_by_id:
+                        await device.update(prefetched_dps=mqtt_dps_by_id[device_id])
+                    elif (
+                        isinstance(device, CloudDevice) and device_id in cloud_dps_by_id
+                    ):
+                        await device.update(prefetched_dps=cloud_dps_by_id[device_id])
+                    else:
+                        await device.update()
+                except EufyCleanAuthError:
+                    raise
                 except Exception as err:
                     _LOGGER.error("Error updating device %s: %s", device_id, err)
 
@@ -58,6 +83,9 @@ class EufyCleanDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "work_status": device.get_work_status(),
                     "work_mode": device.get_work_mode(),
                     "clean_speed": device.get_clean_speed(),
+                    "clean_type": device.get_clean_type(),
+                    "mop_level": device.get_mop_level(),
+                    "clean_extent": device.get_clean_extent(),
                     "error_code": device.get_error_code(),
                     "is_charging": device.is_charging(),
                     "is_docked": device.is_docked(),
@@ -72,6 +100,10 @@ class EufyCleanDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 }
                 for device_id, device in self.devices.items()
             }
+        except EufyCleanAuthError as err:
+            raise ConfigEntryAuthFailed(
+                "Eufy Clean authentication expired; please re-authenticate"
+            ) from err
         except Exception as err:
             raise UpdateFailed(f"Error communicating with API: {err}") from err
 
@@ -95,8 +127,11 @@ class EufyCleanDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.warning("No devices found")
                 return False
 
-            # Create session for devices
-            self._session = aiohttp.ClientSession()
+            # Preload bundled map PNG assets off the event loop before any render
+            await self.hass.async_add_executor_job(preload_bundled_icons)
+
+            # Reuse Home Assistant's shared HTTP session
+            session = async_get_clientsession(self.hass)
 
             # Initialize device controllers
             for device_data in devices:
@@ -115,7 +150,7 @@ class EufyCleanDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         mqtt_credentials=self.api.mqtt_credentials,
                         openudid=self.api.openudid,
                         user_info=self.api.user_info,
-                        session=self._session,
+                        session=session,
                         map_rotation=map_rotation,
                     )
                     device.apply_render_options(self.entry.options)
@@ -127,7 +162,7 @@ class EufyCleanDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 else:
                     device = CloudDevice(
                         device_config=device_data,
-                        session=self._session,
+                        session=session,
                         access_token=self.api._access_token,
                         openudid=self.api.openudid,
                     )
@@ -145,6 +180,10 @@ class EufyCleanDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             return True
 
+        except EufyCleanAuthError as err:
+            raise ConfigEntryAuthFailed(
+                "Eufy Clean authentication failed; please re-authenticate"
+            ) from err
         except Exception as err:
             _LOGGER.error("Error setting up coordinator: %s", err)
             return False
@@ -156,11 +195,7 @@ class EufyCleanDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if isinstance(device, MqttDevice):
                 await device.disconnect()
 
-        # Close session
-        if self._session and not self._session.closed:
-            await self._session.close()
-
-        # Close API session
+        # Close API session if owned by the client
         await self.api.close()
 
     def get_device(self, device_id: str) -> BaseDevice | None:

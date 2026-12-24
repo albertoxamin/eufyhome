@@ -13,8 +13,9 @@ from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import selector
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import EufyCleanApi
+from .api import EufyCleanApi, EufyCleanAuthError, EufyCleanConnectionError
 from .const import (
     CONF_MAP_ROTATION,
     CONF_PASSWORD,
@@ -71,12 +72,13 @@ class EufyCleanConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(username.lower())
             self._abort_if_unique_id_configured()
 
-            # Try to login
-            api = EufyCleanApi(username, password)
+            # Try to login using HA's shared HTTP session
+            api = EufyCleanApi(
+                username, password, session=async_get_clientsession(self.hass)
+            )
             try:
                 await api.login()
                 devices = await api.get_all_devices()
-                await api.close()
 
                 if not devices:
                     errors["base"] = "no_devices"
@@ -88,9 +90,14 @@ class EufyCleanConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             CONF_PASSWORD: password,
                         },
                     )
-            except Exception as err:
+            except EufyCleanAuthError as err:
+                _LOGGER.error("Authentication failed for Eufy: %s", err)
+                errors["base"] = "invalid_auth"
+            except (EufyCleanConnectionError, Exception) as err:
                 _LOGGER.error("Error connecting to Eufy: %s", err)
                 errors["base"] = "cannot_connect"
+            finally:
+                await api.close()
 
         return self.async_show_form(
             step_id="user",
@@ -112,10 +119,11 @@ class EufyCleanConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             username = user_input[CONF_USERNAME]
             password = user_input[CONF_PASSWORD]
 
-            api = EufyCleanApi(username, password)
+            api = EufyCleanApi(
+                username, password, session=async_get_clientsession(self.hass)
+            )
             try:
                 await api.login()
-                await api.close()
 
                 # Update the existing entry
                 entry = self.hass.config_entries.async_get_entry(
@@ -131,9 +139,14 @@ class EufyCleanConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     )
                     await self.hass.config_entries.async_reload(entry.entry_id)
                     return self.async_abort(reason="reauth_successful")
-            except Exception as err:
+            except EufyCleanAuthError as err:
+                _LOGGER.error("Reauth failed for Eufy: %s", err)
+                errors["base"] = "invalid_auth"
+            except (EufyCleanConnectionError, Exception) as err:
                 _LOGGER.error("Error during reauth: %s", err)
                 errors["base"] = "cannot_connect"
+            finally:
+                await api.close()
 
         return self.async_show_form(
             step_id="reauth_confirm",
@@ -191,7 +204,7 @@ _DEFAULTS: dict[str, Any] = {
     "path_spacing": 1.0,
     "radius": 1.9,
     "icon_scale": 0.5,
-    "map_rotation": DEFAULT_MAP_ROTATION,
+    "map_rotation": str(DEFAULT_MAP_ROTATION),
     "robot": "dot",
     "status": "none",
     "max_px": 512,
@@ -214,6 +227,7 @@ def _form_values(options: dict[str, Any]) -> dict[str, Any]:
     for key, value in options.items():
         if key in values and key != "next_action":
             values[key] = value
+    values[CONF_MAP_ROTATION] = str(values.get(CONF_MAP_ROTATION, DEFAULT_MAP_ROTATION))
     if not values.get("status"):
         values["status"] = "none"
     return values
@@ -267,7 +281,11 @@ class EufyCleanOptionsFlowHandler(config_entries.OptionsFlow):
     ) -> FlowResult:
         """Manage map rendering options."""
         if user_input is not None and user_input.get("next_action") == "save":
-            data = {key: value for key, value in user_input.items() if key != "next_action"}
+            data = {
+                key: value for key, value in user_input.items() if key != "next_action"
+            }
+            if CONF_MAP_ROTATION in data:
+                data[CONF_MAP_ROTATION] = int(data[CONF_MAP_ROTATION])
             if data.get("status") == "none":
                 data["status"] = ""
             return self.async_create_entry(title="", data=data)
@@ -336,7 +354,12 @@ def _schema() -> vol.Schema:
             vol.Optional("path_spacing"): _number(0.25, 8, 0.25),
             vol.Optional("radius"): _number(0.2, 4, 0.1),
             vol.Optional("icon_scale"): _number(0.01, 2, 0.01),
-            vol.Optional(CONF_MAP_ROTATION): vol.In(MAP_ROTATION_OPTIONS),
+            vol.Optional(CONF_MAP_ROTATION): _choice(
+                [
+                    {"value": str(deg), "label": f"{deg}°"}
+                    for deg in MAP_ROTATION_OPTIONS
+                ]
+            ),
             vol.Optional("robot"): _choice(
                 [
                     {"value": "dot", "label": "Dot"},

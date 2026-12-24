@@ -1,4 +1,5 @@
 """Parse biz/ MQTT protocol-41 map stream messages and render PNG."""
+
 from __future__ import annotations
 
 import base64
@@ -8,9 +9,9 @@ import json
 import logging
 import math
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from collections.abc import Mapping
 from typing import Any, NamedTuple
 
 from PIL import Image, ImageDraw, ImageFont
@@ -22,18 +23,17 @@ _LOGGER = logging.getLogger(__name__)
 
 # 2bpp pixel value → RGB (fallback when RoomOutline not available)
 _PIXEL_COLORS: dict[int, tuple[int, int, int]] = {
-    0: (30, 30, 30),    # UNKNOWN / unexplored
-    1: (20, 20, 20),    # OBSTACLE / wall
-    2: (200, 200, 200), # FREE floor
-    3: (200, 200, 200), # CLEANED / carpet — same as free floor so it blends in
+    0: (30, 30, 30),  # UNKNOWN / unexplored
+    1: (20, 20, 20),  # OBSTACLE / wall
+    2: (200, 200, 200),  # FREE floor
+    3: (200, 200, 200),  # CLEANED / carpet — same as free floor so it blends in
 }
 
 # Orange overlay for live robot trail and visited-pixel highlights.
 _PATH_OVERLAY: tuple[int, int, int] = (255, 140, 0)
 
-def _rgb_option(
-    value: Any, default: tuple[int, int, int]
-) -> tuple[int, int, int]:
+
+def _rgb_option(value: Any, default: tuple[int, int, int]) -> tuple[int, int, int]:
     """Read a stored RGB color, which is a list of three bytes."""
     if isinstance(value, (list, tuple)) and len(value) == 3:
         return tuple(int(part) for part in value)  # type: ignore[return-value]
@@ -104,6 +104,7 @@ def render_settings_from_options(options: Mapping[str, Any] | None) -> dict[str,
         },
     }
 
+
 _MAX_TRAIL_POINTS = 8000
 _PathPoint = tuple[int, int, bool, bool]
 
@@ -173,16 +174,21 @@ def _visited_path_pixels(map_data: MapData) -> list[tuple[int, int]]:
             touches_floor = False
             for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                 nx, ny = px_x + dx, py + dy
-                if 0 <= nx < width and 0 <= ny < height:
-                    if _map_pixel_value(raw, width, nx, ny) in (2, 3):
-                        touches_floor = True
-                        break
+                if (
+                    0 <= nx < width
+                    and 0 <= ny < height
+                    and _map_pixel_value(raw, width, nx, ny) in (2, 3)
+                ):
+                    touches_floor = True
+                    break
             if touches_floor:
                 points.append((px_x, py))
     return points
 
 
-def _darker_room_color(rgb: tuple[int, int, int], value_scale: float = 0.70) -> tuple[int, int, int]:
+def _darker_room_color(
+    rgb: tuple[int, int, int], value_scale: float = 0.70
+) -> tuple[int, int, int]:
     """Same hue and saturation as the room, with a lower HSV value."""
     red, green, blue = (channel / 255 for channel in rgb)
     hue, saturation, value = colorsys.rgb_to_hsv(red, green, blue)
@@ -293,8 +299,13 @@ _ROOM_PALETTE: list[tuple[int, int, int]] = [
 
 # Room scene type → fallback label when room.name is empty
 _ROOM_SCENE_NAMES: dict[int, str] = {
-    1: "STUDY", 2: "BEDROOM", 3: "RESTROOM", 4: "KITCHEN",
-    5: "LIVING RM", 6: "DINING RM", 7: "CORRIDOR",
+    1: "STUDY",
+    2: "BEDROOM",
+    3: "RESTROOM",
+    4: "KITCHEN",
+    5: "LIVING RM",
+    6: "DINING RM",
+    7: "CORRIDOR",
 }
 
 # Robot status badge: (circle_color, dark_symbol_pixel_offsets_from_badge_centre)
@@ -303,12 +314,20 @@ _STATUS_BADGE: dict[str, tuple[tuple[int, int, int], list[tuple[int, int]]]] = {
         (255, 240, 0),  # bright yellow
         # Compact Z-bolt sized for r=5 badge
         [
-            (0,-3),(1,-3),
-            (-1,-2),(0,-2),
-            (-2,-1),(-1,-1),(0,-1),(1,-1),
-            (0,0),(1,0),
-            (-1,1),(0,1),
-            (-1,2),(-2,2),
+            (0, -3),
+            (1, -3),
+            (-1, -2),
+            (0, -2),
+            (-2, -1),
+            (-1, -1),
+            (0, -1),
+            (1, -1),
+            (0, 0),
+            (1, 0),
+            (-1, 1),
+            (0, 1),
+            (-1, 2),
+            (-2, 2),
         ],
     ),
     "emptying": (
@@ -330,18 +349,55 @@ _STATUS_BADGE: dict[str, tuple[tuple[int, int, int], list[tuple[int, int]]]] = {
 }
 
 # Dock icon — solid house pixel offsets (dx, dy) relative to dock centre.
-_HOUSE_FILL: frozenset[tuple[int, int]] = frozenset([
-    (0,-4),
-    (-1,-3),(0,-3),(1,-3),
-    (-2,-2),(-1,-2),(0,-2),(1,-2),(2,-2),
-    (-3,-1),(-2,-1),(-1,-1),(0,-1),(1,-1),(2,-1),(3,-1),
-    (-3,0),(-2,0),(-1,0),(0,0),(1,0),(2,0),(3,0),
-    (-3,1),(-2,1),(-1,1),(0,1),(1,1),(2,1),(3,1),
-    (-3,2),(-2,2),(2,2),(3,2),
-    (-3,3),(-2,3),(2,3),(3,3),
-])
+_HOUSE_FILL: frozenset[tuple[int, int]] = frozenset(
+    [
+        (0, -4),
+        (-1, -3),
+        (0, -3),
+        (1, -3),
+        (-2, -2),
+        (-1, -2),
+        (0, -2),
+        (1, -2),
+        (2, -2),
+        (-3, -1),
+        (-2, -1),
+        (-1, -1),
+        (0, -1),
+        (1, -1),
+        (2, -1),
+        (3, -1),
+        (-3, 0),
+        (-2, 0),
+        (-1, 0),
+        (0, 0),
+        (1, 0),
+        (2, 0),
+        (3, 0),
+        (-3, 1),
+        (-2, 1),
+        (-1, 1),
+        (0, 1),
+        (1, 1),
+        (2, 1),
+        (3, 1),
+        (-3, 2),
+        (-2, 2),
+        (2, 2),
+        (3, 2),
+        (-3, 3),
+        (-2, 3),
+        (2, 3),
+        (3, 3),
+    ]
+)
 _HOUSE_DOOR: tuple[tuple[int, int], ...] = (
-    (-1,2),(0,2),(1,2),(-1,3),(0,3),(1,3),
+    (-1, 2),
+    (0, 2),
+    (1, 2),
+    (-1, 3),
+    (0, 3),
+    (1, 3),
 )
 
 _MAX_PNG_PX = 512
@@ -350,6 +406,7 @@ _MAX_PNG_PX = 512
 @dataclass
 class MapData:
     """Decoded map pixel data from a Map or MapBackup proto."""
+
     raw_pixels: bytes
     width: int
     height: int
@@ -362,7 +419,9 @@ class MapData:
     room_outline_origin_x: int = 0
     room_outline_origin_y: int = 0
     room_names: dict[int, str] = field(default_factory=dict)
-    virtual_walls: list[tuple[tuple[int, int], tuple[int, int]]] = field(default_factory=list)
+    virtual_walls: list[tuple[tuple[int, int], tuple[int, int]]] = field(
+        default_factory=list
+    )
     forbidden_zones: list[list[tuple[int, int]]] = field(default_factory=list)
     ban_mop_zones: list[list[tuple[int, int]]] = field(default_factory=list)
     dock_cm: tuple[int, int] | None = None
@@ -372,6 +431,7 @@ class MapData:
     def has_restricted_zones(self) -> bool:
         """Return True when any no-go, no-mop, or virtual-wall data is present."""
         return bool(self.virtual_walls or self.forbidden_zones or self.ban_mop_zones)
+
 
 @dataclass
 class RestrictedZoneLayers:
@@ -384,9 +444,7 @@ class RestrictedZoneLayers:
     ban_mop_zones: list[list[tuple[int, int]]] = field(default_factory=list)
 
     def is_empty(self) -> bool:
-        return not (
-            self.virtual_walls or self.forbidden_zones or self.ban_mop_zones
-        )
+        return not (self.virtual_walls or self.forbidden_zones or self.ban_mop_zones)
 
 
 def _dock_cm_from_info(info: Any) -> tuple[int, int] | None:
@@ -416,9 +474,7 @@ def _parse_restricted_zone(rz: Any) -> RestrictedZoneLayers:
     return layers
 
 
-def _apply_restricted_layers(
-    map_data: MapData, layers: RestrictedZoneLayers
-) -> None:
+def _apply_restricted_layers(map_data: MapData, layers: RestrictedZoneLayers) -> None:
     map_data.virtual_walls = list(layers.virtual_walls)
     map_data.forbidden_zones = list(layers.forbidden_zones)
     map_data.ban_mop_zones = list(layers.ban_mop_zones)
@@ -427,6 +483,7 @@ def _apply_restricted_layers(
 # ---------------------------------------------------------------------------
 # Low-level helpers (LZ4)
 # ---------------------------------------------------------------------------
+
 
 def _hex_to_proto_bytes(hex_data: str) -> bytes:
     raw = bytes.fromhex(hex_data)
@@ -455,22 +512,27 @@ def _lz4_block_decompress(data: bytes, uncompressed_size: int) -> bytes:
     pos = 0
     n = len(data)
     while pos < n:
-        token = data[pos]; pos += 1
+        token = data[pos]
+        pos += 1
         lit_len = (token >> 4) & 0xF
         if lit_len == 15:
             while pos < n:
-                extra = data[pos]; pos += 1
+                extra = data[pos]
+                pos += 1
                 lit_len += extra
                 if extra != 255:
                     break
-        output.extend(data[pos: pos + lit_len]); pos += lit_len
+        output.extend(data[pos : pos + lit_len])
+        pos += lit_len
         if pos >= n:
             break
-        offset = data[pos] | (data[pos + 1] << 8); pos += 2
+        offset = data[pos] | (data[pos + 1] << 8)
+        pos += 2
         match_len = (token & 0xF) + 4
         if (token & 0xF) == 15:
             while pos < n:
-                extra = data[pos]; pos += 1
+                extra = data[pos]
+                pos += 1
                 match_len += extra
                 if extra != 255:
                     break
@@ -483,6 +545,7 @@ def _lz4_block_decompress(data: bytes, uncompressed_size: int) -> bytes:
 # ---------------------------------------------------------------------------
 # Parse helpers
 # ---------------------------------------------------------------------------
+
 
 def _quad_points(q: Any) -> list[tuple[int, int]]:
     return [(q.p0.x, q.p0.y), (q.p1.x, q.p1.y), (q.p2.x, q.p2.y), (q.p3.x, q.p3.y)]
@@ -504,17 +567,32 @@ def _rotate_image(img: Image.Image, degrees: int) -> Image.Image:
     return img.transpose(transpose)
 
 
+_BUNDLED_ICON_FILES = (
+    "nogo.png",
+    "nomop.png",
+    "t2280_map_robot.png",
+    "t2280_map_station.png",
+)
+
+
 def _bundled_icon(filename: str) -> Image.Image | None:
     """Load a map sprite shipped next to this component. Cached for live updates."""
     cache: dict[str, Image.Image | None] = getattr(_bundled_icon, "_cache", {})
     if filename not in cache:
         path = Path(__file__).resolve().parent.parent / "assets" / filename
         try:
-            cache[filename] = Image.open(path).convert("RGBA")
+            with Image.open(path) as img:
+                cache[filename] = img.convert("RGBA")
         except OSError:
             cache[filename] = None
         _bundled_icon._cache = cache  # type: ignore[attr-defined]
     return cache[filename]
+
+
+def preload_bundled_icons() -> None:
+    """Preload bundled PNG sprites from disk (run in an executor thread)."""
+    for filename in _BUNDLED_ICON_FILES:
+        _bundled_icon(filename)
 
 
 def _dashed_polygon(
@@ -529,7 +607,7 @@ def _dashed_polygon(
     if len(points) < 2:
         return
     loop = points + [points[0]]
-    for (x0, y0), (x1, y1) in zip(loop, loop[1:]):
+    for (x0, y0), (x1, y1) in zip(loop, loop[1:], strict=False):
         dist = math.hypot(x1 - x0, y1 - y0)
         if dist < 1:
             continue
@@ -538,7 +616,10 @@ def _dashed_polygon(
         while pos < dist:
             run = min(dash, dist - pos)
             draw.line(
-                [(x0 + ux * pos, y0 + uy * pos), (x0 + ux * (pos + run), y0 + uy * (pos + run))],
+                [
+                    (x0 + ux * pos, y0 + uy * pos),
+                    (x0 + ux * (pos + run), y0 + uy * (pos + run)),
+                ],
                 fill=color,
                 width=width,
             )
@@ -552,7 +633,9 @@ def _tint_icon(icon: Image.Image, rgb: tuple[int, int, int]) -> Image.Image:
     return tinted
 
 
-def _blit_icon(img: Image.Image, icon: Image.Image, cx: int, cy: int, width: int) -> Image.Image:
+def _blit_icon(
+    img: Image.Image, icon: Image.Image, cx: int, cy: int, width: int
+) -> Image.Image:
     """Paste an RGBA sprite centered on a map pixel. Width is in output pixels."""
     width = max(1, width)
     height = max(1, round(width * icon.height / icon.width))
@@ -593,7 +676,9 @@ def _crop_to_content(
     return img.crop(_content_crop_box(img, background, margin))
 
 
-def _rotated_point(x: int, y: int, width: int, height: int, degrees: int) -> tuple[int, int]:
+def _rotated_point(
+    x: int, y: int, width: int, height: int, degrees: int
+) -> tuple[int, int]:
     """Map a point through the same clockwise turn as ``_rotate_image``."""
     degrees = int(degrees) % 360
     if degrees == 90:
@@ -605,7 +690,9 @@ def _rotated_point(x: int, y: int, width: int, height: int, degrees: int) -> tup
     return x, y
 
 
-def _unrotated_point(x: int, y: int, width: int, height: int, degrees: int) -> tuple[int, int]:
+def _unrotated_point(
+    x: int, y: int, width: int, height: int, degrees: int
+) -> tuple[int, int]:
     """Inverse of ``_rotated_point``."""
     degrees = int(degrees) % 360
     if degrees == 90:
@@ -688,7 +775,11 @@ def picture_rect_to_quad(
 
 def picture_room_id(map_data: MapData, frame: MapFrame, nx: float, ny: float) -> int:
     """Room id under a point on the rendered picture. 0 is no room."""
-    if not map_data.room_pixels or not map_data.room_outline_width or not map_data.room_outline_height:
+    if (
+        not map_data.room_pixels
+        or not map_data.room_outline_width
+        or not map_data.room_outline_height
+    ):
         return 0
     mx, my = picture_to_source(frame, nx, ny)
     res = map_data.resolution or 5
@@ -702,7 +793,9 @@ def picture_room_id(map_data: MapData, frame: MapFrame, nx: float, ny: float) ->
     return 0
 
 
-def picture_zone_boxes(map_data: MapData, frame: MapFrame) -> dict[str, list[dict[str, float]]]:
+def picture_zone_boxes(
+    map_data: MapData, frame: MapFrame
+) -> dict[str, list[dict[str, float]]]:
     """No-go and no-mop zones as boxes on the rendered picture."""
 
     def boxes(quads: list[list[tuple[int, int]]]) -> list[dict[str, float]]:
@@ -773,7 +866,9 @@ def room_no_mop_coverage(map_data: MapData, room_id: int) -> float:
     return covered / total
 
 
-def picture_hit(map_data: MapData, frame: MapFrame, nx: float, ny: float) -> dict[str, Any]:
+def picture_hit(
+    map_data: MapData, frame: MapFrame, nx: float, ny: float
+) -> dict[str, Any]:
     """Room and zone under one picture point."""
     room_id = picture_room_id(map_data, frame, nx, ny)
     kind = ""
@@ -825,6 +920,7 @@ def _room_names_from_params(rp: Any) -> dict[int, str]:
 # Main render
 # ---------------------------------------------------------------------------
 
+
 def render_map_png(
     map_data: MapData,
     robot_pixel: tuple[int, int] | None = None,
@@ -850,7 +946,9 @@ def render_map_png(
     pixel_colors = style.get("pixel_colors") or _PIXEL_COLORS
     room_palette = style.get("room_palette") or _ROOM_PALETTE
     path_rgb = tuple(style["path_color"]) if style.get("path_color") else _PATH_OVERLAY
-    path_alpha = int(round(_clamped_float(style.get("path_alpha"), 0.5, 0.0, 1.0) * 255))
+    path_alpha = int(
+        round(_clamped_float(style.get("path_alpha"), 0.5, 0.0, 1.0) * 255)
+    )
     path_color = (path_rgb[0], path_rgb[1], path_rgb[2], path_alpha)
     path_radius_scale = float(style.get("path_radius_scale", 1.2))
     path_width = min(max(int(style.get("path_width") or 1), 1), 12)
@@ -868,7 +966,9 @@ def render_map_png(
 
     width, height = map_data.width, map_data.height
     if width * height > 4000 * 4000:
-        raise ValueError(f"Map dimensions {width}x{height} exceed safety limit (max 4000x4000)")
+        raise ValueError(
+            f"Map dimensions {width}x{height} exceed safety limit (max 4000x4000)"
+        )
     res = map_data.resolution or 5
     room_px = map_data.room_pixels
 
@@ -880,7 +980,9 @@ def render_map_png(
     colors: list[tuple[int, int, int]] = []
     # rid → [sum_src_x, sum_src_y, count]  (source pixel space)
     src_centroids: dict[int, list[int]] = {}
-    _has_room_names = bool(room_px is not None and map_data.room_outline_width and map_data.room_names)
+    _has_room_names = bool(
+        room_px is not None and map_data.room_outline_width and map_data.room_names
+    )
     leaked_floor = _floor_leaked_past_walls(
         raw,
         width,
@@ -897,7 +999,11 @@ def render_map_png(
     )
     unknown = (pixel_colors or _PIXEL_COLORS)[0]
 
-    if room_px is not None and map_data.room_outline_width and map_data.room_outline_height:
+    if (
+        room_px is not None
+        and map_data.room_outline_width
+        and map_data.room_outline_height
+    ):
         _ro_w = map_data.room_outline_width
         _ro_h = map_data.room_outline_height
         _ro_dx = round((map_data.origin_x - map_data.room_outline_origin_x) / res)
@@ -1009,7 +1115,9 @@ def render_map_png(
                 if len(pts) < 3:
                     continue
                 zone_draw.polygon(pts, fill=(*rgb, 128))
-                _dashed_polygon(zone_draw, pts, (*rgb, 255), dash, gap, max(1, round(render_scale)))
+                _dashed_polygon(
+                    zone_draw, pts, (*rgb, 255), dash, gap, max(1, round(render_scale))
+                )
                 cx = sum(p[0] for p in pts) / len(pts)
                 cy = sum(p[1] for p in pts) / len(pts)
                 zone_marks.append((cx, cy, glyph, rgb))
@@ -1018,7 +1126,10 @@ def render_map_png(
         _paint_zone(map_data.forbidden_zones, _ZONE_RGB, "nogo.png")
         for wall in map_data.virtual_walls:
             draw.line(
-                [_world_to_out(wall[0][0], wall[0][1]), _world_to_out(wall[1][0], wall[1][1])],
+                [
+                    _world_to_out(wall[0][0], wall[0][1]),
+                    _world_to_out(wall[1][0], wall[1][1]),
+                ],
                 fill=_ZONE_RGB,
             )
         img = Image.alpha_composite(img.convert("RGBA"), zone_layer).convert("RGB")
@@ -1057,7 +1168,9 @@ def render_map_png(
         gap = max(1, round(max(stroke * 2, 7 * render_scale) * path_spacing))
         traveled = 0.0
 
-        def _stroke(p0: tuple[float, float], p1: tuple[float, float], style: str) -> None:
+        def _stroke(
+            p0: tuple[float, float], p1: tuple[float, float], style: str
+        ) -> None:
             nonlocal traveled
             x0, y0 = p0
             x1, y1 = p1
@@ -1072,7 +1185,9 @@ def render_map_png(
             pos = 0.0
             if style == "dotted":
                 while pos <= dist:
-                    _circle(x0 + ux * pos, y0 + uy * pos, max(0.6, stroke / 2), path_color)
+                    _circle(
+                        x0 + ux * pos, y0 + uy * pos, max(0.6, stroke / 2), path_color
+                    )
                     pos += dot_step
                 traveled += dist
                 return
@@ -1085,7 +1200,10 @@ def render_map_png(
                         pos += 1
                         continue
                     draw.line(
-                        [(x0 + ux * pos, y0 + uy * pos), (x0 + ux * (pos + run), y0 + uy * (pos + run))],
+                        [
+                            (x0 + ux * pos, y0 + uy * pos),
+                            (x0 + ux * (pos + run), y0 + uy * (pos + run)),
+                        ],
                         fill=path_color,
                         width=stroke,
                     )
@@ -1130,7 +1248,9 @@ def render_map_png(
 
     if robot_trail:
         trail_pixels = [(point[0], point[1]) for point in robot_trail]
-        trail_travel = [bool(point[2]) if len(point) > 2 else False for point in robot_trail]
+        trail_travel = [
+            bool(point[2]) if len(point) > 2 else False for point in robot_trail
+        ]
         _draw_path_segments(trail_pixels, None, trail_travel)
 
     if show_embedded_path and map_data.raw_pixels:
@@ -1183,7 +1303,9 @@ def render_map_png(
             _house_border = {
                 (nx, ny)
                 for ox, oy in _HOUSE_FILL
-                for nx, ny in ((ox + ddx, oy + ddy) for ddx in (-1, 0, 1) for ddy in (-1, 0, 1))
+                for nx, ny in (
+                    (ox + ddx, oy + ddy) for ddx in (-1, 0, 1) for ddy in (-1, 0, 1)
+                )
                 if (nx, ny) not in _HOUSE_FILL
             }
 
@@ -1227,8 +1349,12 @@ def render_map_png(
                 _upright(*_to_out(vals[3], vals[6])),
                 _upright(*_to_out(vals[5], vals[6])),
             ]
-            room_w = max(point[0] for point in corners) - min(point[0] for point in corners)
-            glyph = Image.new("RGBA", (max(1, text_w + 2), max(1, text_h + 2)), (0, 0, 0, 0))
+            room_w = max(point[0] for point in corners) - min(
+                point[0] for point in corners
+            )
+            glyph = Image.new(
+                "RGBA", (max(1, text_w + 2), max(1, text_h + 2)), (0, 0, 0, 0)
+            )
             ImageDraw.Draw(glyph).text(
                 (1 - bbox[0], 1 - bbox[1]),
                 label,
@@ -1260,7 +1386,11 @@ def render_map_png(
             robot_icon = _bundled_icon("t2280_map_robot.png")
             if robot_icon is not None:
                 img = _blit_icon(
-                    img, robot_icon, orx, ory, max(1, round(22 * render_scale * icon_scale))
+                    img,
+                    robot_icon,
+                    orx,
+                    ory,
+                    max(1, round(22 * render_scale * icon_scale)),
                 )
                 draw = ImageDraw.Draw(img)
             else:
@@ -1270,8 +1400,18 @@ def render_map_png(
             _circle(orx, ory, 7.0 * render_scale, (160, 70, 0))
             _circle(orx, ory, 6.0 * render_scale, (255, 140, 0))
             for ex, ey in ((-1, -1), (2, -1)):
-                _circle(orx + ex * render_scale, ory + ey * render_scale, 1.5 * render_scale, (255, 255, 255))
-                _circle(orx + ex * render_scale, ory + ey * render_scale, 0.6 * render_scale, (20, 20, 20))
+                _circle(
+                    orx + ex * render_scale,
+                    ory + ey * render_scale,
+                    1.5 * render_scale,
+                    (255, 255, 255),
+                )
+                _circle(
+                    orx + ex * render_scale,
+                    ory + ey * render_scale,
+                    0.6 * render_scale,
+                    (20, 20, 20),
+                )
 
         if robot_status and robot_status in _STATUS_BADGE:
             badge_color, icon_offsets = _STATUS_BADGE[robot_status]
@@ -1339,6 +1479,7 @@ def render_map_png(
 # Protocol parsing
 # ---------------------------------------------------------------------------
 
+
 def try_extract_map_data(hex_data: str) -> MapData | None:
     """Try to extract MapData from biz/ channel hex data.
 
@@ -1367,7 +1508,13 @@ def try_extract_map_data(hex_data: str) -> MapData | None:
                 room_pixels = _decode_room_pixels(ro.pixels, ro.pixel_size)
                 ro_width, ro_height = ro.width, ro.height
                 ro_origin_x, ro_origin_y = ro.origin.x, ro.origin.y
-                _LOGGER.debug("RoomOutline decoded: %dx%d origin=(%d,%d)", ro_width, ro_height, ro_origin_x, ro_origin_y)
+                _LOGGER.debug(
+                    "RoomOutline decoded: %dx%d origin=(%d,%d)",
+                    ro_width,
+                    ro_height,
+                    ro_origin_x,
+                    ro_origin_y,
+                )
 
             if backup.room_params.rooms:
                 room_names = _room_names_from_params(backup.room_params)
@@ -1381,7 +1528,9 @@ def try_extract_map_data(hex_data: str) -> MapData | None:
 
             _LOGGER.debug(
                 "RestrictedZone: %d walls, %d forbidden, %d ban-mop",
-                len(virtual_walls), len(forbidden_zones), len(ban_mop_zones),
+                len(virtual_walls),
+                len(forbidden_zones),
+                len(ban_mop_zones),
             )
     except Exception:
         pass
@@ -1407,8 +1556,12 @@ def try_extract_map_data(hex_data: str) -> MapData | None:
 
     _LOGGER.debug(
         "Map decoded: %dx%d id=%d res=%d origin=(%d,%d)",
-        map_msg.info.width, map_msg.info.height, map_msg.id,
-        map_msg.info.resolution, map_msg.info.origin.x, map_msg.info.origin.y,
+        map_msg.info.width,
+        map_msg.info.height,
+        map_msg.id,
+        map_msg.info.resolution,
+        map_msg.info.origin.x,
+        map_msg.info.origin.y,
     )
 
     return MapData(
@@ -1549,7 +1702,12 @@ def _exact_path_point(value: bytes) -> tuple[int, int] | None:
     while pos < len(value):
         start = pos
         field_num, wire_type, field_value, pos = decode_protobuf_field(value, pos)
-        if field_num is None or pos <= start or wire_type != 0 or not isinstance(field_value, int):
+        if (
+            field_num is None
+            or pos <= start
+            or wire_type != 0
+            or not isinstance(field_value, int)
+        ):
             return None
         if field_num == 1 and xy is None:
             xy = field_value
@@ -1676,7 +1834,9 @@ def parse_biz_protocol41(payload: bytes) -> BizFrame | None:
         channel_id = data.get("channel_id")
         hex_data = data.get("data", "")
         if channel_id is None or not hex_data:
-            _LOGGER.debug("biz/ missing channel_id or data — keys: %s", list(data.keys()))
+            _LOGGER.debug(
+                "biz/ missing channel_id or data — keys: %s", list(data.keys())
+            )
             return None
         offset = data.get("offset")
         return BizFrame(
@@ -1687,9 +1847,7 @@ def parse_biz_protocol41(payload: bytes) -> BizFrame | None:
         return None
 
 
-def _pose_to_pixel(
-    map_data: MapData, x_cm: int, y_cm: int
-) -> tuple[int, int] | None:
+def _pose_to_pixel(map_data: MapData, x_cm: int, y_cm: int) -> tuple[int, int] | None:
     """Convert robot pose (cm) to map pixel coordinates."""
     res = map_data.resolution or 5
     px = round((x_cm - map_data.origin_x) / res)
@@ -1794,7 +1952,7 @@ class MapStreamHandler:
             if 0 < dist_sq <= max_step * max_step:
                 self._robot_trail.append(point)
         if len(self._robot_trail) > _MAX_TRAIL_POINTS:
-            self._robot_trail = self._robot_trail[-_MAX_TRAIL_POINTS :]
+            self._robot_trail = self._robot_trail[-_MAX_TRAIL_POINTS:]
 
     def _ingest_pose(self, x_cm: int, y_cm: int) -> bool:
         """Update robot pixel/trail from a world pose. Returns True when map image changed."""
@@ -1826,7 +1984,8 @@ class MapStreamHandler:
             return False
         if self.map_data is not None:
             on_map = sum(
-                1 for x_cm, y_cm, *_rest in path_pts
+                1
+                for x_cm, y_cm, *_rest in path_pts
                 if _pose_to_pixel(self.map_data, x_cm, y_cm) is not None
             )
             # One in-bounds number inside a frame of garbage is not the robot.
@@ -1834,7 +1993,7 @@ class MapStreamHandler:
                 return False
         self._cleaning_path.extend(path_pts)
         if len(self._cleaning_path) > _MAX_TRAIL_POINTS:
-            self._cleaning_path = self._cleaning_path[-_MAX_TRAIL_POINTS :]
+            self._cleaning_path = self._cleaning_path[-_MAX_TRAIL_POINTS:]
         if self.map_data is None:
             return False
         self._render()
@@ -1977,9 +2136,8 @@ class MapStreamHandler:
             return False
 
         # Pose frames are short, and a loose zone parse turns them into a wall at (0, 0).
-        if len(hex_data) < 80:
-            if pose := try_decode_as_dynamic_data(hex_data):
-                return self._ingest_pose(pose[0], pose[1])
+        if len(hex_data) < 80 and (pose := try_decode_as_dynamic_data(hex_data)):
+            return self._ingest_pose(pose[0], pose[1])
 
         if names := try_extract_room_params(hex_data):
             return self._merge_room_params(names)
@@ -2006,17 +2164,19 @@ class MapStreamHandler:
         )
         map_data = try_extract_map_data(hex_data) if is_map_candidate else None
 
-        if map_data is None and self._frame_matches_channel(
-            channel_id, self._path_channel_id
+        if (
+            map_data is None
+            and self._frame_matches_channel(channel_id, self._path_channel_id)
+            and (path_pts := try_extract_path_points(hex_data))
         ):
-            if path_pts := try_extract_path_points(hex_data):
-                return self._ingest_path_points(path_pts)
+            return self._ingest_path_points(path_pts)
 
-        if map_data is None and self._frame_matches_channel(
-            channel_id, self._dynamic_channel_id
+        if (
+            map_data is None
+            and self._frame_matches_channel(channel_id, self._dynamic_channel_id)
+            and (pose := try_decode_as_dynamic_data(hex_data))
         ):
-            if pose := try_decode_as_dynamic_data(hex_data):
-                return self._ingest_pose(pose[0], pose[1])
+            return self._ingest_pose(pose[0], pose[1])
 
         if len(hex_data) < 800:
             if path_pts := try_extract_path_points(hex_data):

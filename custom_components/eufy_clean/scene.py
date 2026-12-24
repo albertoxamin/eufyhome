@@ -8,13 +8,13 @@ from typing import Any
 from homeassistant.components.scene import Scene
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api.controllers import BaseDevice
-from .const import DOMAIN, EUFY_CLEAN_DEVICES, MANUFACTURER
+from .const import DOMAIN
 from .coordinator import EufyCleanDataUpdateCoordinator
+from .entity import build_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,16 +37,12 @@ async def async_setup_entry(
 
         for scene_info in scenes:
             if scene_info.get("enabled", True):
-                entities.append(
-                    EufyCleanScene(coordinator, device, scene_info)
-                )
+                entities.append(EufyCleanScene(coordinator, device, scene_info))
 
     async_add_entities(entities)
 
 
-class EufyCleanScene(
-    CoordinatorEntity[EufyCleanDataUpdateCoordinator], Scene
-):
+class EufyCleanScene(CoordinatorEntity[EufyCleanDataUpdateCoordinator], Scene):
     """Scene entity for a device-configured cleaning scene."""
 
     _attr_has_entity_name = True
@@ -66,15 +62,7 @@ class EufyCleanScene(
         self._attr_name = self._scene_name
         self._attr_unique_id = f"{device.device_id}_scene_{self._scene_id}"
 
-        model_name = EUFY_CLEAN_DEVICES.get(device.device_model, device.device_model)
-
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.device_id)},
-            name=device.device_name or f"Eufy {model_name}",
-            manufacturer=MANUFACTURER,
-            model=model_name,
-            sw_version=device.device_model,
-        )
+        self._attr_device_info = build_device_info(device)
 
     async def async_activate(self, **kwargs: Any) -> None:
         """Activate the cleaning scene."""
@@ -84,13 +72,12 @@ class EufyCleanScene(
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
         available = False
-        if (
-            self.coordinator.data
-            and self._device.device_id in self.coordinator.data
-        ):
+        if self.coordinator.data and self._device.device_id in self.coordinator.data:
             scenes = self.coordinator.data[self._device.device_id].get("scenes", [])
             for scene in scenes:
-                if scene.get("scene_id") == self._scene_id and scene.get("enabled", True):
+                if scene.get("scene_id") == self._scene_id and scene.get(
+                    "enabled", True
+                ):
                     available = True
                     new_name = scene.get("name", self._scene_name)
                     if new_name != self._scene_name:

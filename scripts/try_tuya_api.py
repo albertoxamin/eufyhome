@@ -18,9 +18,7 @@ This script is READ-ONLY — it only makes GET requests and queries.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import hmac
-import importlib.util
 import json
 import math
 import os
@@ -28,7 +26,6 @@ import random
 import string
 import sys
 import time
-import types
 import uuid
 from hashlib import md5, sha256
 from pathlib import Path
@@ -43,7 +40,7 @@ if str(REPO_ROOT) not in sys.path:
 OUTPUT_DIR = REPO_ROOT / "scripts" / "captured_data"
 
 # Tuya API constants (from damacus/robovac)
-EUFY_HMAC_KEY = "A_cepev5pfnhua4dkqkdpmnrdxx378mpjr_s8x78u7xwymasd9kqa7a73pjhxqsedaj".encode()
+EUFY_HMAC_KEY = b"A_cepev5pfnhua4dkqkdpmnrdxx378mpjr_s8x78u7xwymasd9kqa7a73pjhxqsedaj"
 
 TUYA_PASSWORD_INNER_KEY = bytearray(
     [36, 78, 109, 138, 86, 172, 135, 145, 36, 67, 45, 139, 108, 188, 162, 196]
@@ -53,9 +50,25 @@ TUYA_PASSWORD_INNER_IV = bytearray(
 )
 
 SIGNATURE_RELEVANT_PARAMETERS = {
-    "a", "v", "lat", "lon", "lang", "deviceId", "appVersion", "ttid",
-    "isH5", "h5Token", "os", "clientId", "postData", "time", "requestId",
-    "et", "n4h5", "sid", "sp",
+    "a",
+    "v",
+    "lat",
+    "lon",
+    "lang",
+    "deviceId",
+    "appVersion",
+    "ttid",
+    "isH5",
+    "h5Token",
+    "os",
+    "clientId",
+    "postData",
+    "time",
+    "requestId",
+    "et",
+    "n4h5",
+    "sid",
+    "sp",
 }
 
 DEFAULT_TUYA_QUERY_PARAMS = {
@@ -93,12 +106,14 @@ def get_signature(query_params: dict, encoded_post_data: str) -> str:
     filtered_pairs = filter(
         lambda p: p[0] and p[0] in SIGNATURE_RELEVANT_PARAMETERS, sorted_pairs
     )
-    mapped_pairs = map(
-        lambda p: p[0] + "=" + (shuffled_md5(p[1]) if p[0] == "postData" else p[1]),
-        filtered_pairs,
+    mapped_pairs = (
+        p[0] + "=" + (shuffled_md5(p[1]) if p[0] == "postData" else p[1])
+        for p in filtered_pairs
     )
     message = "||".join(mapped_pairs)
-    return hmac.HMAC(key=EUFY_HMAC_KEY, msg=message.encode("utf-8"), digestmod=sha256).hexdigest()
+    return hmac.HMAC(
+        key=EUFY_HMAC_KEY, msg=message.encode("utf-8"), digestmod=sha256
+    ).hexdigest()
 
 
 def determine_password(username: str) -> str:
@@ -158,13 +173,15 @@ async def tuya_request(
 
     current_time = str(int(time.time()))
     request_id = str(uuid.uuid4())
-    qp.update({
-        "time": current_time,
-        "requestId": request_id,
-        "a": action,
-        "v": version,
-        **(query_params_extra or {}),
-    })
+    qp.update(
+        {
+            "time": current_time,
+            "requestId": request_id,
+            "a": action,
+            "v": version,
+            **(query_params_extra or {}),
+        }
+    )
 
     encoded_post_data = json.dumps(data, separators=(",", ":")) if data else ""
     qp["sign"] = get_signature(qp, encoded_post_data)
@@ -299,14 +316,15 @@ async def main() -> None:
     # Get token
     print(f"  Requesting token from {base_url}...")
     token_resp = await tuya_request(
-        session, base_url,
+        session,
+        base_url,
         action="tuya.m.user.uid.token.create",
         data={"uid": tuya_uid, "countryCode": phone_code},
     )
     print(f"  Token response: {json.dumps(token_resp, indent=2)[:500]}")
 
     if "result" not in token_resp:
-        print(f"  ERROR: No result in token response")
+        print("  ERROR: No result in token response")
         await session.close()
         return
 
@@ -322,7 +340,8 @@ async def main() -> None:
 
     print("  Logging in...")
     login_resp = await tuya_request(
-        session, base_url,
+        session,
+        base_url,
         action="tuya.m.user.uid.password.login.reg",
         data={
             "uid": tuya_uid,
@@ -334,20 +353,23 @@ async def main() -> None:
             "token": token_result["token"],
         },
     )
-    print(f"  Login response keys: {list(login_resp.get('result', {}).keys()) if 'result' in login_resp else 'ERROR'}")
+    print(
+        f"  Login response keys: {list(login_resp.get('result', {}).keys()) if 'result' in login_resp else 'ERROR'}"
+    )
 
     if "result" not in login_resp:
         print(f"  Login failed: {json.dumps(login_resp, indent=2)[:500]}")
         # Try with md5("12345678") as fallback
         print("  Trying fallback password...")
-        fallback_pw = md5("12345678".encode("utf8")).hexdigest()
+        fallback_pw = md5(b"12345678").hexdigest()
         encrypted_fallback = unpadded_rsa(
             key_exponent=int(token_result["exponent"]),
             key_n=int(token_result["publicKey"]),
             plaintext=fallback_pw.encode("utf-8"),
         )
         login_resp = await tuya_request(
-            session, base_url,
+            session,
+            base_url,
             action="tuya.m.user.uid.password.login.reg",
             data={
                 "uid": tuya_uid,
@@ -371,7 +393,7 @@ async def main() -> None:
     print(f"  API base URL: {tuya_base_url}")
 
     # Step 3: Query device and sweeper data
-    print(f"\n  Step 3: Querying device and sweeper data...")
+    print("\n  Step 3: Querying device and sweeper data...")
 
     # List of Tuya actions to try
     actions = [
@@ -461,7 +483,8 @@ async def main() -> None:
 
         try:
             resp = await tuya_request(
-                session, tuya_base_url,
+                session,
+                tuya_base_url,
                 action=act["action"],
                 version=act["version"],
                 data=act["data"],
@@ -473,7 +496,7 @@ async def main() -> None:
                 print(f"    Response ({len(body_str)} chars, truncated):")
                 print(f"    {body_str[:3000]}...")
             else:
-                print(f"    Response:")
+                print("    Response:")
                 print(f"    {body_str}")
 
             results[name] = resp

@@ -10,12 +10,12 @@ from typing import Any
 from homeassistant.components.camera import Camera
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api.controllers import BaseDevice
-from .const import DOMAIN, EUFY_CLEAN_DEVICES, MANUFACTURER
+from .const import DOMAIN
 from .coordinator import EufyCleanDataUpdateCoordinator
+from .entity import build_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -26,18 +26,6 @@ PIXEL_COLORS = {
     2: (255, 255, 255, 255),  # FREE - White
     3: (173, 216, 230, 255),  # CARPET - Light Blue
 }
-
-# Room colors for room outline
-ROOM_COLORS = [
-    (255, 179, 186, 255),  # Light Pink
-    (255, 223, 186, 255),  # Light Orange
-    (255, 255, 186, 255),  # Light Yellow
-    (186, 255, 201, 255),  # Light Green
-    (186, 225, 255, 255),  # Light Blue
-    (219, 186, 255, 255),  # Light Purple
-    (255, 186, 255, 255),  # Light Magenta
-    (186, 255, 255, 255),  # Light Cyan
-]
 
 
 def decompress_lz4(data: bytes, original_size: int) -> bytes:
@@ -138,7 +126,7 @@ def create_map_image(
 def create_placeholder_image() -> bytes:
     """Create a placeholder image when map is not available."""
     try:
-        from PIL import Image, ImageDraw, ImageFont
+        from PIL import Image, ImageDraw
 
         img = Image.new("RGB", (400, 300), (240, 240, 240))
         draw = ImageDraw.Draw(img)
@@ -165,7 +153,7 @@ async def async_setup_entry(
     coordinator: EufyCleanDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
 
     entities = []
-    for device_id, device in coordinator.devices.items():
+    for device in coordinator.devices.values():
         entities.append(EufyCleanMapCamera(coordinator, device))
 
     async_add_entities(entities)
@@ -193,15 +181,7 @@ class EufyCleanMapCamera(Camera):
         self._last_map_data: dict[str, Any] | None = None
         self._device_update_callback = self._handle_device_update
 
-        model_name = EUFY_CLEAN_DEVICES.get(device.device_model, device.device_model)
-
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.device_id)},
-            name=device.device_name or f"Eufy {model_name}",
-            manufacturer=MANUFACTURER,
-            model=model_name,
-            sw_version=device.device_model,
-        )
+        self._attr_device_info = build_device_info(device)
 
     async def async_added_to_hass(self) -> None:
         """When entity is added to hass."""
@@ -320,7 +300,10 @@ class EufyCleanMapCamera(Camera):
             # Try LZ4 decompression for several plausible target sizes
             for expected in (num_pixels, 512 * 512, 256 * 256, 1024 * 1024):
                 expected_bytes = (expected + 3) // 4
-                if 0 < expected_bytes <= 1024 * 1024 and expected_bytes >= len(pixel_bytes) // 2:
+                if (
+                    0 < expected_bytes <= 1024 * 1024
+                    and expected_bytes >= len(pixel_bytes) // 2
+                ):
                     decompressed = decompress_lz4(pixel_bytes, expected_bytes)
                     if decompressed and len(decompressed) == expected_bytes:
                         pixel_bytes = decompressed

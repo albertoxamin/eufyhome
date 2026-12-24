@@ -18,10 +18,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import importlib.util
 import json
 import os
-import struct
 import sys
 import tempfile
 import time
@@ -68,7 +68,7 @@ def load_credentials() -> tuple[str, str]:
 
 
 def decode_tree(data: bytes, depth: int = 0, max_depth: int = 5) -> list[dict]:
-    from eufy_clean.api.proto_utils import decode_protobuf_field, decode_varint
+    from eufy_clean.api.proto_utils import decode_protobuf_field
 
     fields = []
     pos = 0
@@ -82,10 +82,8 @@ def decode_tree(data: bytes, depth: int = 0, max_depth: int = 5) -> list[dict]:
         elif wt == 2:
             f["len"] = len(val)
             f["raw"] = val
-            try:
+            with contextlib.suppress(Exception):
                 f["str"] = val.decode("utf-8")
-            except Exception:
-                pass
             if depth < max_depth and len(val) >= 2:
                 try:
                     nested = decode_tree(val, depth + 1, max_depth)
@@ -123,11 +121,12 @@ async def main() -> None:
     sys.modules["eufy_clean"] = types.ModuleType("eufy_clean")
     sys.modules["eufy_clean.api"] = types.ModuleType("eufy_clean.api")
     _load_module("eufy_clean.const", COMPONENT_ROOT / "const.py")
-    _load_module("eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py")
+    _load_module(
+        "eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py"
+    )
     _load_module("eufy_clean.api.eufy_api", COMPONENT_ROOT / "api" / "eufy_api.py")
     from eufy_clean.api.eufy_api import EufyCleanApi
     from eufy_clean.api.proto_utils import (
-        decode_protobuf_field,
         decode_varint,
         encode_protobuf_field,
         encode_varint,
@@ -172,24 +171,28 @@ async def main() -> None:
     connected_event = asyncio.Event()
 
     def send_dps_command(client, dps_dict: dict) -> None:
-        payload_inner = json.dumps({
-            "data": dps_dict,
-            "device_sn": device_id,
-            "t": int(time.time() * 1000),
-        })
-        message = json.dumps({
-            "head": {
-                "client_id": client_id,
-                "cmd": 65537,
-                "timestamp": int(time.time() * 1000),
-            },
-            "payload": payload_inner,
-        })
+        payload_inner = json.dumps(
+            {
+                "data": dps_dict,
+                "device_sn": device_id,
+                "t": int(time.time() * 1000),
+            }
+        )
+        message = json.dumps(
+            {
+                "head": {
+                    "client_id": client_id,
+                    "cmd": 65537,
+                    "timestamp": int(time.time() * 1000),
+                },
+                "payload": payload_inner,
+            }
+        )
         client.publish(topic_req, message)
 
     def on_connect(client, userdata, flags, reason_code, properties):
         if reason_code == 0 or str(reason_code) == "Success":
-            print(f"  Connected to MQTT")
+            print("  Connected to MQTT")
             client.subscribe(topic_res)
             client.subscribe(topic_smart)
             connected_event.set()
@@ -228,7 +231,9 @@ async def main() -> None:
                         ts = int(time.time())
                         safe_id = device_id[:32]
                         (OUTPUT_DIR / f"dps{k}_{safe_id}_query_{ts}.b64").write_text(v)
-                        (OUTPUT_DIR / f"dps{k}_{safe_id}_query_{ts}.bin").write_bytes(raw)
+                        (OUTPUT_DIR / f"dps{k}_{safe_id}_query_{ts}.bin").write_bytes(
+                            raw
+                        )
 
                         # Try protobuf decode
                         # Strip length prefix if present
@@ -240,7 +245,7 @@ async def main() -> None:
 
                         fields = decode_tree(decode_data)
                         if fields:
-                            print(f"    Protobuf:")
+                            print("    Protobuf:")
                             show_tree(fields, indent=3)
                     except Exception as e:
                         print(f"    DPS {k}: {v!r:.100s} (decode err: {e})")
@@ -259,12 +264,14 @@ async def main() -> None:
     private_key = mqtt_creds.get("private_key", "")
     cert_file = key_file = None
     if cert_pem and private_key:
-        cert_file = tempfile.NamedTemporaryFile(mode="w", suffix=".pem", delete=False)
-        cert_file.write(cert_pem)
-        cert_file.close()
-        key_file = tempfile.NamedTemporaryFile(mode="w", suffix=".key", delete=False)
-        key_file.write(private_key)
-        key_file.close()
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".pem", delete=False
+        ) as cert_file:
+            cert_file.write(cert_pem)
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".key", delete=False
+        ) as key_file:
+            key_file.write(private_key)
         client.tls_set(certfile=cert_file.name, keyfile=key_file.name)
         client.tls_insecure_set(True)
 
@@ -288,13 +295,11 @@ async def main() -> None:
     # Build the "get map list" protobuf request for DPS 171
     # Protobuf: field 1 (varint) = 0  → "get/query" method
     get_request = encode_protobuf_field(1, 0, 0)
-    get_b64 = base64.b64encode(
-        encode_varint(len(get_request)) + get_request
-    ).decode()
+    get_b64 = base64.b64encode(encode_varint(len(get_request)) + get_request).decode()
 
     print(f"\n  Sending DPS 171 query: {get_b64}")
     print(f"  Raw bytes: {(encode_varint(len(get_request)) + get_request).hex()}")
-    print(f"  (protobuf: field 1 = varint 0, meaning 'get/query')")
+    print("  (protobuf: field 1 = varint 0, meaning 'get/query')")
     print(f"  Waiting {LISTEN_SECONDS}s for response...\n")
 
     send_dps_command(client, {"171": get_b64})
@@ -302,22 +307,16 @@ async def main() -> None:
     await asyncio.sleep(LISTEN_SECONDS)
 
     client.loop_stop()
-    try:
+    with contextlib.suppress(Exception):
         client.disconnect()
-    except Exception:
-        pass
     await api.close()
 
     if cert_file:
-        try:
+        with contextlib.suppress(Exception):
             os.unlink(cert_file.name)
-        except Exception:
-            pass
     if key_file:
-        try:
+        with contextlib.suppress(Exception):
             os.unlink(key_file.name)
-        except Exception:
-            pass
 
     print(f"\n{'=' * 60}")
     if responses:

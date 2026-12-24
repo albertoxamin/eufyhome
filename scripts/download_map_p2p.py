@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import contextlib
 import importlib.util
 import json
 import os
@@ -52,7 +53,9 @@ def _write_map_source(path: Path, map_handler) -> None:
         "origin_y": md.origin_y,
         "resolution": md.resolution,
         "raw_pixels": base64.b64encode(md.raw_pixels).decode(),
-        "room_pixels": base64.b64encode(md.room_pixels).decode() if md.room_pixels else None,
+        "room_pixels": base64.b64encode(md.room_pixels).decode()
+        if md.room_pixels
+        else None,
         "room_outline_width": md.room_outline_width,
         "room_outline_height": md.room_outline_height,
         "room_outline_origin_x": md.room_outline_origin_x,
@@ -93,7 +96,12 @@ def load_credentials() -> tuple[str, str]:
 def bootstrap_eufy_modules() -> None:
     import types
 
-    for pkg in ("eufy_clean", "eufy_clean.api", "eufy_clean.proto", "eufy_clean.proto.cloud"):
+    for pkg in (
+        "eufy_clean",
+        "eufy_clean.api",
+        "eufy_clean.proto",
+        "eufy_clean.proto.cloud",
+    ):
         if pkg not in sys.modules:
             sys.modules[pkg] = types.ModuleType(pkg)
 
@@ -106,9 +114,13 @@ def bootstrap_eufy_modules() -> None:
             _load_module(mod_name, pb2)
 
     _load_module("eufy_clean.const", COMPONENT_ROOT / "const.py")
-    _load_module("eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py")
+    _load_module(
+        "eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py"
+    )
     _load_module("eufy_clean.api.map_stream", COMPONENT_ROOT / "api" / "map_stream.py")
-    _load_module("eufy_clean.api.map_commands", COMPONENT_ROOT / "api" / "map_commands.py")
+    _load_module(
+        "eufy_clean.api.map_commands", COMPONENT_ROOT / "api" / "map_commands.py"
+    )
     _load_module("eufy_clean.api.eufy_api", COMPONENT_ROOT / "api" / "eufy_api.py")
 
 
@@ -182,7 +194,9 @@ def serve_live_map(map_handler, port: int) -> None:
 
 async def main() -> None:
     parser = argparse.ArgumentParser(description="Download map via MQTT P2P stream")
-    parser.add_argument("--timeout", type=int, default=90, help="Seconds to wait for map")
+    parser.add_argument(
+        "--timeout", type=int, default=90, help="Seconds to wait for map"
+    )
     parser.add_argument(
         "--hold",
         type=int,
@@ -195,7 +209,9 @@ async def main() -> None:
         default=OUTPUT_DIR / "map_p2p.png",
         help="Output PNG path",
     )
-    parser.add_argument("--map-id", type=int, default=0, help="Optional cloud map id for MAP_GET_ONE")
+    parser.add_argument(
+        "--map-id", type=int, default=0, help="Optional cloud map id for MAP_GET_ONE"
+    )
     parser.add_argument(
         "--live",
         action="store_true",
@@ -218,14 +234,16 @@ async def main() -> None:
     bootstrap_eufy_modules()
 
     from eufy_clean.api.eufy_api import EufyCleanApi
-    from eufy_clean.api.map_commands import build_map_get_all_command, build_map_get_one_command
+    from eufy_clean.api.map_commands import (
+        build_map_get_all_command,
+        build_map_get_one_command,
+    )
     from eufy_clean.api.map_stream import (
         MapStreamHandler,
         _pose_on_map,
         parse_biz_protocol41,
         try_decode_as_dynamic_data,
         try_extract_metadata_channels,
-        try_extract_path_points,
     )
 
     print("Logging in...")
@@ -331,10 +349,11 @@ async def main() -> None:
                 if channels:
                     print(f"    channels {channels}")
                 pose = try_decode_as_dynamic_data(hex_data)
-                path_pts = try_extract_path_points(hex_data)
                 if pose:
                     md = map_handler.map_data
-                    placed = _pose_on_map(md, pose[0], pose[1]) if md is not None else None
+                    placed = (
+                        _pose_on_map(md, pose[0], pose[1]) if md is not None else None
+                    )
                     print(f"    pose {pose[0]},{pose[1]} -> {placed}")
             updated = map_handler.handle_biz_payload(msg.payload)
             if map_handler.map_data:
@@ -377,12 +396,14 @@ async def main() -> None:
     private_key = mqtt_creds.get("private_key", "")
     cert_file = key_file = None
     if cert_pem and private_key:
-        cert_file = tempfile.NamedTemporaryFile(mode="w", suffix=".pem", delete=False)
-        cert_file.write(cert_pem)
-        cert_file.close()
-        key_file = tempfile.NamedTemporaryFile(mode="w", suffix=".key", delete=False)
-        key_file.write(private_key)
-        key_file.close()
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".pem", delete=False
+        ) as cert_file:
+            cert_file.write(cert_pem)
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".key", delete=False
+        ) as key_file:
+            key_file.write(private_key)
         client.tls_set(certfile=cert_file.name, keyfile=key_file.name)
         client.tls_insecure_set(True)
 
@@ -398,7 +419,9 @@ async def main() -> None:
         print("Live view stays up. Open the map in the Eufy app so pose frames arrive.")
     else:
         print(f"Waiting up to {args.timeout}s for map stream...")
-        print("(Tip: open the map in the Eufy app or start cleaning to trigger the stream.)")
+        print(
+            "(Tip: open the map in the Eufy app or start cleaning to trigger the stream.)"
+        )
 
     deadline = time.monotonic() + args.timeout
     request_interval = 15.0
@@ -480,18 +503,14 @@ async def main() -> None:
         )
 
     client.loop_stop()
-    try:
+    with contextlib.suppress(Exception):
         client.disconnect()
-    except Exception:
-        pass
     await api.close()
 
     for f in (cert_file, key_file):
         if f:
-            try:
+            with contextlib.suppress(Exception):
                 os.unlink(f.name)
-            except Exception:
-                pass
 
 
 if __name__ == "__main__":

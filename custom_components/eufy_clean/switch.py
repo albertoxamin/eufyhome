@@ -7,14 +7,15 @@ from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api.controllers import BaseDevice
-from .const import DOMAIN, EUFY_CLEAN_DEVICES, MANUFACTURER
+from .const import DOMAIN
 from .coordinator import EufyCleanDataUpdateCoordinator
+from .entity import build_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -28,7 +29,7 @@ async def async_setup_entry(
     coordinator: EufyCleanDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
 
     entities: list[SwitchEntity] = []
-    for device_id, device in coordinator.devices.items():
+    for device in coordinator.devices.values():
         entities.append(EufyCleanDndSwitch(coordinator, device))
         if device.is_novel_api:
             entities.append(EufyCleanBoostIqSwitch(coordinator, device))
@@ -36,18 +37,6 @@ async def async_setup_entry(
             entities.append(EufyCleanAutoWashSwitch(coordinator, device))
 
     async_add_entities(entities)
-
-
-def _make_device_info(device: BaseDevice) -> DeviceInfo:
-    """Build DeviceInfo for a device."""
-    model_name = EUFY_CLEAN_DEVICES.get(device.device_model, device.device_model)
-    return DeviceInfo(
-        identifiers={(DOMAIN, device.device_id)},
-        name=device.device_name or f"Eufy {model_name}",
-        manufacturer=MANUFACTURER,
-        model=model_name,
-        sw_version=device.device_model,
-    )
 
 
 class EufyCleanDndSwitch(
@@ -58,6 +47,7 @@ class EufyCleanDndSwitch(
     _attr_has_entity_name = True
     _attr_name = "Do Not Disturb"
     _attr_icon = "mdi:moon-waning-crescent"
+    _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(
         self,
@@ -68,7 +58,7 @@ class EufyCleanDndSwitch(
         super().__init__(coordinator)
         self._device = device
         self._attr_unique_id = f"{device.device_id}_dnd"
-        self._attr_device_info = _make_device_info(device)
+        self._attr_device_info = build_device_info(device)
 
     @property
     def is_on(self) -> bool | None:
@@ -129,6 +119,7 @@ class EufyCleanBoostIqSwitch(
     _attr_has_entity_name = True
     _attr_name = "BoostIQ"
     _attr_icon = "mdi:rocket-launch"
+    _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(
         self,
@@ -139,7 +130,7 @@ class EufyCleanBoostIqSwitch(
         super().__init__(coordinator)
         self._device = device
         self._attr_unique_id = f"{device.device_id}_boost_iq"
-        self._attr_device_info = _make_device_info(device)
+        self._attr_device_info = build_device_info(device)
 
     @property
     def is_on(self) -> bool | None:
@@ -172,6 +163,7 @@ class EufyCleanAutoEmptySwitch(
     _attr_has_entity_name = True
     _attr_name = "Auto Empty"
     _attr_icon = "mdi:delete-empty"
+    _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(
         self,
@@ -182,7 +174,7 @@ class EufyCleanAutoEmptySwitch(
         super().__init__(coordinator)
         self._device = device
         self._attr_unique_id = f"{device.device_id}_auto_empty"
-        self._attr_device_info = _make_device_info(device)
+        self._attr_device_info = build_device_info(device)
 
     @property
     def available(self) -> bool:
@@ -228,6 +220,7 @@ class EufyCleanAutoWashSwitch(
     _attr_has_entity_name = True
     _attr_name = "Auto Wash Mop"
     _attr_icon = "mdi:washing-machine"
+    _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(
         self,
@@ -238,7 +231,7 @@ class EufyCleanAutoWashSwitch(
         super().__init__(coordinator)
         self._device = device
         self._attr_unique_id = f"{device.device_id}_auto_wash"
-        self._attr_device_info = _make_device_info(device)
+        self._attr_device_info = build_device_info(device)
 
     @property
     def available(self) -> bool:

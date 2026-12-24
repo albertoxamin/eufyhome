@@ -15,11 +15,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import importlib.util
 import io
 import json
 import os
-import ssl
 import sys
 import tempfile
 import time
@@ -74,7 +74,7 @@ def load_credentials() -> tuple[str, str]:
 def try_decode_protobuf_summary(raw_b64: str) -> str:
     """Try to decode base64 protobuf and return a short summary."""
     try:
-        from eufy_clean.api.proto_utils import decode_varint, decode_protobuf_field
+        from eufy_clean.api.proto_utils import decode_protobuf_field, decode_varint
 
         data = base64.b64decode(raw_b64)
         # Strip length prefix
@@ -105,8 +105,9 @@ def try_decode_protobuf_summary(raw_b64: str) -> str:
 def try_save_map(dps_key: str, raw_b64: str, device_id: str) -> Path | None:
     """Attempt to parse and render map data, save as PNG."""
     try:
-        from eufy_clean.api.proto_utils import decode_varint, decode_protobuf_field
         import math
+
+        from eufy_clean.api.proto_utils import decode_protobuf_field, decode_varint
 
         data = base64.b64decode(raw_b64)
         if len(data) < 50:
@@ -146,10 +147,16 @@ def try_save_map(dps_key: str, raw_b64: str, device_id: str) -> Path | None:
         # Try LZ4 decompression
         for expected in (num_pixels, 512 * 512, 256 * 256, 1024 * 1024):
             expected_bytes = (expected + 3) // 4
-            if 0 < expected_bytes <= 1024 * 1024 and expected_bytes >= len(pixel_bytes) // 2:
+            if (
+                0 < expected_bytes <= 1024 * 1024
+                and expected_bytes >= len(pixel_bytes) // 2
+            ):
                 try:
                     import lz4.block
-                    decompressed = lz4.block.decompress(pixel_bytes, uncompressed_size=expected_bytes)
+
+                    decompressed = lz4.block.decompress(
+                        pixel_bytes, uncompressed_size=expected_bytes
+                    )
                     if decompressed and len(decompressed) == expected_bytes:
                         pixel_bytes = decompressed
                         num_pixels = len(pixel_bytes) * 4
@@ -172,6 +179,7 @@ def try_save_map(dps_key: str, raw_b64: str, device_id: str) -> Path | None:
 
         # Render
         from PIL import Image
+
         PIXEL_COLORS = {
             0: (128, 128, 128, 255),
             1: (0, 0, 0, 255),
@@ -211,10 +219,13 @@ async def main() -> None:
     username, password = load_credentials()
 
     import types
+
     sys.modules["eufy_clean"] = types.ModuleType("eufy_clean")
     sys.modules["eufy_clean.api"] = types.ModuleType("eufy_clean.api")
     _load_module("eufy_clean.const", COMPONENT_ROOT / "const.py")
-    _load_module("eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py")
+    _load_module(
+        "eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py"
+    )
     _load_module("eufy_clean.api.eufy_api", COMPONENT_ROOT / "api" / "eufy_api.py")
     from eufy_clean.api.eufy_api import EufyCleanApi
 
@@ -257,12 +268,12 @@ async def main() -> None:
     def on_connect(client, userdata, flags, reason_code, properties):
         nonlocal connected_event
         if reason_code == 0 or str(reason_code) == "Success":
-            print(f"Connected to MQTT broker")
+            print("Connected to MQTT broker")
             client.subscribe(topic_res)
             client.subscribe(topic_smart)
             # Wildcard to catch any other topics
             client.subscribe(f"cmd/eufy_home/{device_model}/{device_id}/#")
-            client.subscribe(f"smart/#")
+            client.subscribe("smart/#")
             print(f"Subscribed to:\n  {topic_res}\n  {topic_smart}\n  + wildcards")
             print(f"\nListening for {LISTEN_SECONDS}s... (waiting for DPS updates)\n")
         else:
@@ -296,7 +307,9 @@ async def main() -> None:
                             print(f"  payload: {v!r:.200s}")
                 return
 
-            print(f"  DPS keys: {sorted(dps.keys(), key=lambda x: int(x) if x.isdigit() else x)}")
+            print(
+                f"  DPS keys: {sorted(dps.keys(), key=lambda x: int(x) if x.isdigit() else x)}"
+            )
 
             for k in sorted(dps.keys(), key=lambda x: int(x) if x.isdigit() else x):
                 v = dps[k]
@@ -313,17 +326,19 @@ async def main() -> None:
                     size = len(v)
                     decoded_size = len(base64.b64decode(v)) if size >= 4 else 0
                     summary = try_decode_protobuf_summary(v) if size >= 4 else v
-                    print(f"  DPS {k:>4s}: str({size} chars, ~{decoded_size}B decoded){marker}")
+                    print(
+                        f"  DPS {k:>4s}: str({size} chars, ~{decoded_size}B decoded){marker}"
+                    )
                     print(f"           {summary:.120s}")
 
                     # If this is a map key with substantial data, try rendering
                     if is_map_key and decoded_size > 50:
-                        print(f"           Attempting map render...")
+                        print("           Attempting map render...")
                         path = try_save_map(k, v, device_id)
                         if path:
                             print(f"           SAVED: {path}")
                         else:
-                            print(f"           (too small or parse failed)")
+                            print("           (too small or parse failed)")
                 elif isinstance(v, bool):
                     print(f"  DPS {k:>4s}: bool = {v}{marker}")
                 elif isinstance(v, (int, float)):
@@ -353,13 +368,15 @@ async def main() -> None:
     private_key = mqtt_creds.get("private_key", "")
 
     if cert_pem and private_key:
-        cert_file = tempfile.NamedTemporaryFile(mode="w", suffix=".pem", delete=False)
-        cert_file.write(cert_pem)
-        cert_file.close()
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".pem", delete=False
+        ) as cert_file:
+            cert_file.write(cert_pem)
 
-        key_file = tempfile.NamedTemporaryFile(mode="w", suffix=".key", delete=False)
-        key_file.write(private_key)
-        key_file.close()
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".key", delete=False
+        ) as key_file:
+            key_file.write(private_key)
 
         client.tls_set(
             certfile=cert_file.name,
@@ -394,13 +411,15 @@ async def main() -> None:
     # Build MQTT command helper
     def send_dps_command(dps_data: dict) -> None:
         """Send a DPS command via MQTT."""
-        payload_inner = json.dumps({
-            "account_id": user_id,
-            "data": dps_data,
-            "device_sn": device_id,
-            "protocol": 2,
-            "t": int(time.time() * 1000),
-        })
+        payload_inner = json.dumps(
+            {
+                "account_id": user_id,
+                "data": dps_data,
+                "device_sn": device_id,
+                "protocol": 2,
+                "t": int(time.time() * 1000),
+            }
+        )
         mqtt_message = {
             "head": {
                 "client_id": client_id,
@@ -421,11 +440,10 @@ async def main() -> None:
         client.publish(topic_out, json.dumps(mqtt_message))
 
     # Try requesting map data via various approaches:
-    from eufy_clean.api.proto_utils import encode_varint, encode_protobuf_field
+    from eufy_clean.api.proto_utils import encode_protobuf_field, encode_varint
 
     # 1. Request MultiMapsCtrl (DPS 171) — empty message to ask for current map list
     print("Sending map requests...")
-    empty_msg = encode_varint(0)  # length-prefixed empty
     empty_b64 = base64.b64encode(b"\x00").decode()
 
     # Try DPS 171 (multi_maps_ctrl) with an empty/get request
@@ -461,18 +479,18 @@ async def main() -> None:
         print("\nInterrupted.")
 
     client.loop_stop()
-    try:
+    with contextlib.suppress(Exception):
         client.disconnect()
-    except Exception:
-        pass
     await api.close()
 
     # Summary
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print(f"Summary: received {message_count} messages in {LISTEN_SECONDS}s")
     if received_dps:
-        print(f"DPS keys seen:")
-        for k in sorted(received_dps.keys(), key=lambda x: int(x) if x.isdigit() else x):
+        print("DPS keys seen:")
+        for k in sorted(
+            received_dps.keys(), key=lambda x: int(x) if x.isdigit() else x
+        ):
             updates = received_dps[k]
             sizes = []
             for v in updates:
@@ -481,7 +499,9 @@ async def main() -> None:
                 else:
                     sizes.append(str(v))
             marker = " <-- MAP" if k in MAP_DPS_KEYS else ""
-            print(f"  {k:>4s}: {len(updates)} update(s), values: {', '.join(sizes[:5])}{marker}")
+            print(
+                f"  {k:>4s}: {len(updates)} update(s), values: {', '.join(sizes[:5])}{marker}"
+            )
     else:
         print("No DPS data received.")
     print()

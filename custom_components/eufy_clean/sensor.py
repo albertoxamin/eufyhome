@@ -11,17 +11,18 @@ from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
+    SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE, UnitOfTime
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api.controllers import BaseDevice
-from .const import DOMAIN, EUFY_CLEAN_DEVICES, MANUFACTURER
+from .const import DOMAIN
 from .coordinator import EufyCleanDataUpdateCoordinator
+from .entity import build_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,6 +40,8 @@ SENSOR_DESCRIPTIONS: tuple[EufyCleanSensorEntityDescription, ...] = (
         translation_key="battery",
         name="Battery",
         device_class=SensorDeviceClass.BATTERY,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
         native_unit_of_measurement=PERCENTAGE,
         value_fn=lambda data: data.get("battery_level"),
     ),
@@ -68,6 +71,7 @@ SENSOR_DESCRIPTIONS: tuple[EufyCleanSensorEntityDescription, ...] = (
         translation_key="error_code",
         name="Error",
         icon="mdi:alert-circle",
+        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda data: data.get("error_code", "none"),
     ),
     # Consumable usage sensors (DPS 168) - values are usage hours
@@ -76,6 +80,8 @@ SENSOR_DESCRIPTIONS: tuple[EufyCleanSensorEntityDescription, ...] = (
         translation_key="rolling_brush_usage",
         name="Rolling Brush Usage",
         icon="mdi:brush",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
         native_unit_of_measurement=UnitOfTime.HOURS,
         value_fn=lambda data: data.get("consumables", {}).get("rolling_brush"),
     ),
@@ -84,6 +90,8 @@ SENSOR_DESCRIPTIONS: tuple[EufyCleanSensorEntityDescription, ...] = (
         translation_key="side_brush_usage",
         name="Side Brush Usage",
         icon="mdi:brush",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
         native_unit_of_measurement=UnitOfTime.HOURS,
         value_fn=lambda data: data.get("consumables", {}).get("side_brush"),
     ),
@@ -92,6 +100,8 @@ SENSOR_DESCRIPTIONS: tuple[EufyCleanSensorEntityDescription, ...] = (
         translation_key="filter_usage",
         name="Filter Usage",
         icon="mdi:air-filter",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
         native_unit_of_measurement=UnitOfTime.HOURS,
         value_fn=lambda data: data.get("consumables", {}).get("filter"),
     ),
@@ -100,6 +110,8 @@ SENSOR_DESCRIPTIONS: tuple[EufyCleanSensorEntityDescription, ...] = (
         translation_key="mop_pad_usage",
         name="Mop Pad Usage",
         icon="mdi:square-rounded",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
         native_unit_of_measurement=UnitOfTime.HOURS,
         value_fn=lambda data: data.get("consumables", {}).get("mop_pad"),
     ),
@@ -109,6 +121,8 @@ SENSOR_DESCRIPTIONS: tuple[EufyCleanSensorEntityDescription, ...] = (
         translation_key="total_cleans",
         name="Total Cleans",
         icon="mdi:counter",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda data: data.get("cleaning_statistics", {}).get("total_cleans"),
     ),
     EufyCleanSensorEntityDescription(
@@ -116,6 +130,8 @@ SENSOR_DESCRIPTIONS: tuple[EufyCleanSensorEntityDescription, ...] = (
         translation_key="total_area_cleaned",
         name="Total Area Cleaned",
         icon="mdi:texture-box",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
         native_unit_of_measurement="m²",
         value_fn=lambda data: (
             round(data.get("cleaning_statistics", {}).get("total_area", 0) / 10000, 1)
@@ -128,7 +144,9 @@ SENSOR_DESCRIPTIONS: tuple[EufyCleanSensorEntityDescription, ...] = (
         translation_key="total_cleaning_time",
         name="Total Cleaning Time",
         icon="mdi:clock-outline",
-        native_unit_of_measurement="h",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfTime.HOURS,
         value_fn=lambda data: (
             round(data.get("cleaning_statistics", {}).get("total_time_min", 0) / 60, 1)
             if data.get("cleaning_statistics", {}).get("total_time_min")
@@ -158,7 +176,8 @@ STATION_SENSOR_DESCRIPTIONS: tuple[EufyCleanSensorEntityDescription, ...] = (
         translation_key="clean_water_level",
         name="Clean Water Level",
         icon="mdi:water-percent",
-        native_unit_of_measurement="%",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
         value_fn=lambda data: data.get("station_status", {}).get("clean_water_pct"),
     ),
 )
@@ -192,7 +211,7 @@ async def async_setup_entry(
     coordinator: EufyCleanDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
 
     entities = []
-    for device_id, device in coordinator.devices.items():
+    for device in coordinator.devices.values():
         for description in SENSOR_DESCRIPTIONS:
             entities.append(EufyCleanSensor(coordinator, device, description))
         if device.is_novel_api:
@@ -223,16 +242,7 @@ class EufyCleanSensor(CoordinatorEntity[EufyCleanDataUpdateCoordinator], SensorE
         self._device = device
         self.entity_description = description
         self._attr_unique_id = f"{device.device_id}_{description.key}"
-
-        model_name = EUFY_CLEAN_DEVICES.get(device.device_model, device.device_model)
-
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.device_id)},
-            name=device.device_name or f"Eufy {model_name}",
-            manufacturer=MANUFACTURER,
-            model=model_name,
-            sw_version=device.device_model,
-        )
+        self._attr_device_info = build_device_info(device)
 
     @property
     def native_value(self) -> Any:
@@ -268,16 +278,7 @@ class EufyCleanStationSensor(
         self._device = device
         self.entity_description = description
         self._attr_unique_id = f"{device.device_id}_{description.key}"
-
-        model_name = EUFY_CLEAN_DEVICES.get(device.device_model, device.device_model)
-
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.device_id)},
-            name=device.device_name or f"Eufy {model_name}",
-            manufacturer=MANUFACTURER,
-            model=model_name,
-            sw_version=device.device_model,
-        )
+        self._attr_device_info = build_device_info(device)
 
     @property
     def available(self) -> bool:
@@ -323,14 +324,7 @@ class EufyCleanRoomSensor(
         super().__init__(coordinator)
         self._device = device
         self._attr_unique_id = f"{device.device_id}_robot_room"
-        model_name = EUFY_CLEAN_DEVICES.get(device.device_model, device.device_model)
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.device_id)},
-            name=device.device_name or f"Eufy {model_name}",
-            manufacturer=MANUFACTURER,
-            model=model_name,
-            sw_version=device.device_model,
-        )
+        self._attr_device_info = build_device_info(device)
 
     async def async_added_to_hass(self) -> None:
         """Subscribe to live pose updates, not only the 30s poll."""

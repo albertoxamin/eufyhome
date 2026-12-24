@@ -9,14 +9,15 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api.controllers import BaseDevice
-from .const import DOMAIN, EUFY_CLEAN_DEVICES, MANUFACTURER
+from .const import DOMAIN
 from .coordinator import EufyCleanDataUpdateCoordinator
+from .entity import build_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -30,7 +31,7 @@ async def async_setup_entry(
     coordinator: EufyCleanDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
 
     entities = []
-    for device_id, device in coordinator.devices.items():
+    for device in coordinator.devices.values():
         entities.append(EufyCleanChargingBinarySensor(coordinator, device))
         entities.append(EufyCleanDockedBinarySensor(coordinator, device))
         if device.is_novel_api:
@@ -48,6 +49,7 @@ class EufyCleanChargingBinarySensor(
     _attr_has_entity_name = True
     _attr_name = "Charging"
     _attr_device_class = BinarySensorDeviceClass.BATTERY_CHARGING
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(
         self,
@@ -58,16 +60,7 @@ class EufyCleanChargingBinarySensor(
         super().__init__(coordinator)
         self._device = device
         self._attr_unique_id = f"{device.device_id}_charging"
-
-        model_name = EUFY_CLEAN_DEVICES.get(device.device_model, device.device_model)
-
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.device_id)},
-            name=device.device_name or f"Eufy {model_name}",
-            manufacturer=MANUFACTURER,
-            model=model_name,
-            sw_version=device.device_model,
-        )
+        self._attr_device_info = build_device_info(device)
 
     @property
     def is_on(self) -> bool | None:
@@ -92,6 +85,7 @@ class EufyCleanDockedBinarySensor(
     _attr_has_entity_name = True
     _attr_name = "Docked"
     _attr_device_class = BinarySensorDeviceClass.PLUG
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(
         self,
@@ -102,16 +96,7 @@ class EufyCleanDockedBinarySensor(
         super().__init__(coordinator)
         self._device = device
         self._attr_unique_id = f"{device.device_id}_docked"
-
-        model_name = EUFY_CLEAN_DEVICES.get(device.device_model, device.device_model)
-
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.device_id)},
-            name=device.device_name or f"Eufy {model_name}",
-            manufacturer=MANUFACTURER,
-            model=model_name,
-            sw_version=device.device_model,
-        )
+        self._attr_device_info = build_device_info(device)
 
     @property
     def is_on(self) -> bool | None:
@@ -151,14 +136,7 @@ class EufyCleanStationWashingBinarySensor(
         super().__init__(coordinator)
         self._device = device
         self._attr_unique_id = f"{device.device_id}_station_washing"
-        model_name = EUFY_CLEAN_DEVICES.get(device.device_model, device.device_model)
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.device_id)},
-            name=device.device_name or f"Eufy {model_name}",
-            manufacturer=MANUFACTURER,
-            model=model_name,
-            sw_version=device.device_model,
-        )
+        self._attr_device_info = build_device_info(device)
 
     @property
     def available(self) -> bool:
@@ -192,14 +170,7 @@ class EufyCleanStationDryingBinarySensor(
         super().__init__(coordinator)
         self._device = device
         self._attr_unique_id = f"{device.device_id}_station_drying"
-        model_name = EUFY_CLEAN_DEVICES.get(device.device_model, device.device_model)
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.device_id)},
-            name=device.device_name or f"Eufy {model_name}",
-            manufacturer=MANUFACTURER,
-            model=model_name,
-            sw_version=device.device_model,
-        )
+        self._attr_device_info = build_device_info(device)
 
     @property
     def available(self) -> bool:

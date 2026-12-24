@@ -16,11 +16,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import importlib.util
 import io
 import json
 import os
-import ssl
 import struct
 import sys
 import tempfile
@@ -103,18 +103,14 @@ def decode_protobuf_recursive(data: bytes, depth: int = 0) -> list[dict]:
             field["type"] = "fixed64"
             field["value"] = value
             # Also try interpreting as double
-            try:
+            with contextlib.suppress(Exception):
                 field["as_double"] = struct.unpack("<d", struct.pack("<Q", value))[0]
-            except Exception:
-                pass
         elif wire_type == 5:  # fixed32
             field["type"] = "fixed32"
             field["value"] = value
             # Also try interpreting as float
-            try:
+            with contextlib.suppress(Exception):
                 field["as_float"] = struct.unpack("<f", struct.pack("<I", value))[0]
-            except Exception:
-                pass
         elif wire_type == 2:  # length-delimited (bytes)
             field["type"] = "bytes"
             field["length"] = len(value)
@@ -203,12 +199,14 @@ def try_decode_path(raw_b64: str) -> dict:
                     y = struct.unpack_from("<h", largest, i + 2)[0]
                     coords_i16.append((x, y))
                 if coords_i16:
-                    result["interpretations"].append({
-                        "format": "int16_pairs_le",
-                        "count": len(coords_i16),
-                        "first_10": coords_i16[:10],
-                        "last_5": coords_i16[-5:],
-                    })
+                    result["interpretations"].append(
+                        {
+                            "format": "int16_pairs_le",
+                            "count": len(coords_i16),
+                            "first_10": coords_i16[:10],
+                            "last_5": coords_i16[-5:],
+                        }
+                    )
             except Exception:
                 pass
 
@@ -221,12 +219,14 @@ def try_decode_path(raw_b64: str) -> dict:
                     y = struct.unpack_from("<H", largest, i + 2)[0]
                     coords_u16.append((x, y))
                 if coords_u16:
-                    result["interpretations"].append({
-                        "format": "uint16_pairs_le",
-                        "count": len(coords_u16),
-                        "first_10": coords_u16[:10],
-                        "last_5": coords_u16[-5:],
-                    })
+                    result["interpretations"].append(
+                        {
+                            "format": "uint16_pairs_le",
+                            "count": len(coords_u16),
+                            "first_10": coords_u16[:10],
+                            "last_5": coords_u16[-5:],
+                        }
+                    )
             except Exception:
                 pass
 
@@ -239,12 +239,14 @@ def try_decode_path(raw_b64: str) -> dict:
                     y = largest[i + 1]
                     coords_u8.append((x, y))
                 if coords_u8:
-                    result["interpretations"].append({
-                        "format": "uint8_pairs",
-                        "count": len(coords_u8),
-                        "first_10": coords_u8[:10],
-                        "last_5": coords_u8[-5:],
-                    })
+                    result["interpretations"].append(
+                        {
+                            "format": "uint8_pairs",
+                            "count": len(coords_u8),
+                            "first_10": coords_u8[:10],
+                            "last_5": coords_u8[-5:],
+                        }
+                    )
             except Exception:
                 pass
 
@@ -264,13 +266,15 @@ def try_decode_path(raw_b64: str) -> dict:
                         largest, uncompressed_size=target_size
                     )
                     if decompressed:
-                        result["interpretations"].append({
-                            "format": f"lz4_decompressed",
-                            "compressed_size": len(largest),
-                            "decompressed_size": len(decompressed),
-                            "target_size": target_size,
-                            "hex_preview": decompressed[:64].hex(),
-                        })
+                        result["interpretations"].append(
+                            {
+                                "format": "lz4_decompressed",
+                                "compressed_size": len(largest),
+                                "decompressed_size": len(decompressed),
+                                "target_size": target_size,
+                                "hex_preview": decompressed[:64].hex(),
+                            }
+                        )
                         break
                 except Exception:
                     continue
@@ -284,11 +288,13 @@ def try_decode_path(raw_b64: str) -> dict:
         for i in range(0, len(varints) - 1, 2):
             varint_pairs.append((varints[i], varints[i + 1]))
         if varint_pairs:
-            result["interpretations"].append({
-                "format": "varint_pairs",
-                "count": len(varint_pairs),
-                "pairs": varint_pairs[:20],
-            })
+            result["interpretations"].append(
+                {
+                    "format": "varint_pairs",
+                    "count": len(varint_pairs),
+                    "pairs": varint_pairs[:20],
+                }
+            )
 
     return result
 
@@ -367,7 +373,9 @@ def try_render_path_on_map(
         min_y, max_y = min(ys), max(ys)
 
         if max_x == min_x or max_y == min_y:
-            print(f"  Path coords are degenerate: x=[{min_x},{max_x}] y=[{min_y},{max_y}]")
+            print(
+                f"  Path coords are degenerate: x=[{min_x},{max_x}] y=[{min_y},{max_y}]"
+            )
             return None
 
         print(f"  Path coordinates: {len(coords)} points")
@@ -466,7 +474,9 @@ async def main() -> None:
     sys.modules["eufy_clean"] = types.ModuleType("eufy_clean")
     sys.modules["eufy_clean.api"] = types.ModuleType("eufy_clean.api")
     _load_module("eufy_clean.const", COMPONENT_ROOT / "const.py")
-    _load_module("eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py")
+    _load_module(
+        "eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py"
+    )
     _load_module("eufy_clean.api.eufy_api", COMPONENT_ROOT / "api" / "eufy_api.py")
     from eufy_clean.api.eufy_api import EufyCleanApi
 
@@ -500,7 +510,9 @@ async def main() -> None:
         value = dps[key]
         if key in PATH_DPS_KEYS and isinstance(value, str) and len(value) > 4:
             raw_size = len(base64.b64decode(value))
-            print(f"\n  DPS {key}: {len(value)} chars base64 ({raw_size} bytes decoded)")
+            print(
+                f"\n  DPS {key}: {len(value)} chars base64 ({raw_size} bytes decoded)"
+            )
             save_dps_data(key, value, device_id, "http")
             found_via_http = True
 
@@ -521,7 +533,9 @@ async def main() -> None:
                 if decoded.get("protobuf_fields"):
                     print(f"  Protobuf fields: {len(decoded['protobuf_fields'])}")
                     for f in decoded["protobuf_fields"][:10]:
-                        print(f"    field {f['field']} ({f['type']}): {f.get('value', f.get('length', '?'))}")
+                        print(
+                            f"    field {f['field']} ({f['type']}): {f.get('value', f.get('length', '?'))}"
+                        )
                 if decoded.get("varints"):
                     print(f"  Varints: {decoded['varints'][:20]}")
                 if decoded.get("blob_sizes"):
@@ -540,16 +554,19 @@ async def main() -> None:
                     print(f"  Path image saved: {path_out}")
 
             elif key == "165":
-                raw = base64.b64decode(value)
                 print(f"  Map data: {raw_size} bytes (saved for reference)")
         elif key in PATH_DPS_KEYS:
-            print(f"\n  DPS {key}: present but empty/non-string ({type(value).__name__})")
+            print(
+                f"\n  DPS {key}: present but empty/non-string ({type(value).__name__})"
+            )
 
     if not found_via_http:
         print("  No DPS 165/166 data found in HTTP response.")
         print("  This is normal if the robot hasn't cleaned recently.")
         # Print all DPS keys we DID find
-        print(f"  Available DPS keys: {sorted(dps.keys(), key=lambda x: int(x) if x.isdigit() else x)}")
+        print(
+            f"  Available DPS keys: {sorted(dps.keys(), key=lambda x: int(x) if x.isdigit() else x)}"
+        )
 
     # ----------------------------------------------------------------
     # STEP 2: Listen on MQTT (NO COMMANDS)
@@ -560,7 +577,9 @@ async def main() -> None:
         await api.close()
         return
 
-    print(f"\n--- Step 2: Listening on MQTT for {LISTEN_SECONDS}s (NO commands will be sent) ---")
+    print(
+        f"\n--- Step 2: Listening on MQTT for {LISTEN_SECONDS}s (NO commands will be sent) ---"
+    )
 
     import paho.mqtt.client as mqtt
 
@@ -570,20 +589,18 @@ async def main() -> None:
     client_id = f"android-{app_name}-eufy_android_{openudid}_{user_id}"
 
     topic_res = f"cmd/eufy_home/{device_model}/{device_id}/res"
-    topic_req = f"cmd/eufy_home/{device_model}/{device_id}/req"
     topic_smart_in = f"smart/mb/in/{device_id}"
-    topic_smart_out = f"smart/mb/out/{device_id}"
 
     message_count = 0
 
     def on_connect(client, userdata, flags, reason_code, properties):
         if reason_code == 0 or str(reason_code) == "Success":
-            print(f"  Connected to MQTT broker")
+            print("  Connected to MQTT broker")
             client.subscribe(topic_res)
             client.subscribe(topic_smart_in)
             print(f"  Subscribed to: {topic_res}")
             print(f"  Subscribed to: {topic_smart_in}")
-            print(f"\n  Listening... (will NOT send any commands)")
+            print("\n  Listening... (will NOT send any commands)")
         else:
             print(f"  MQTT connection failed: rc={reason_code}")
 
@@ -610,7 +627,9 @@ async def main() -> None:
                 direction = "APP->DEV"
             else:
                 direction = "DEV->APP"
-            print(f"\n{prefix} MQTT msg #{message_count} [{direction}]: DPS keys = {dps_keys}")
+            print(
+                f"\n{prefix} MQTT msg #{message_count} [{direction}]: DPS keys = {dps_keys}"
+            )
 
             for k in dps_keys:
                 v = dps[k]
@@ -663,13 +682,15 @@ async def main() -> None:
 
     cert_file = key_file = None
     if cert_pem and private_key:
-        cert_file = tempfile.NamedTemporaryFile(mode="w", suffix=".pem", delete=False)
-        cert_file.write(cert_pem)
-        cert_file.close()
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".pem", delete=False
+        ) as cert_file:
+            cert_file.write(cert_pem)
 
-        key_file = tempfile.NamedTemporaryFile(mode="w", suffix=".key", delete=False)
-        key_file.write(private_key)
-        key_file.close()
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".key", delete=False
+        ) as key_file:
+            key_file.write(private_key)
 
         client.tls_set(certfile=cert_file.name, keyfile=key_file.name)
         client.tls_insecure_set(True)
@@ -701,30 +722,26 @@ async def main() -> None:
         print("\nInterrupted by user.")
 
     client.loop_stop()
-    try:
+    with contextlib.suppress(Exception):
         client.disconnect()
-    except Exception:
-        pass
     await api.close()
 
     # Clean up temp files
     if cert_file:
-        try:
+        with contextlib.suppress(Exception):
             os.unlink(cert_file.name)
-        except Exception:
-            pass
     if key_file:
-        try:
+        with contextlib.suppress(Exception):
             os.unlink(key_file.name)
-        except Exception:
-            pass
 
     # Summary
     print(f"\n{'=' * 60}")
     print(f"Summary: {message_count} MQTT messages received in {LISTEN_SECONDS}s")
     if received_dps:
         print("DPS keys seen via MQTT:")
-        for k in sorted(received_dps.keys(), key=lambda x: int(x) if x.isdigit() else x):
+        for k in sorted(
+            received_dps.keys(), key=lambda x: int(x) if x.isdigit() else x
+        ):
             updates = received_dps[k]
             marker = " <-- TARGET" if k in PATH_DPS_KEYS else ""
             sizes = []
@@ -733,7 +750,9 @@ async def main() -> None:
                     sizes.append(f"{len(v)}ch")
                 else:
                     sizes.append(str(v))
-            print(f"  DPS {k:>4s}: {len(updates)} update(s) [{', '.join(sizes[:5])}]{marker}")
+            print(
+                f"  DPS {k:>4s}: {len(updates)} update(s) [{', '.join(sizes[:5])}]{marker}"
+            )
     else:
         print("No MQTT DPS updates received.")
     print()

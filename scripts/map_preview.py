@@ -65,7 +65,9 @@ def _pack_2bpp(values: list[int]) -> bytes:
     return bytes(raw)
 
 
-def sample_map() -> tuple[MapData, tuple[int, int], list[tuple[int, int]], tuple[int, int]]:
+def sample_map() -> tuple[
+    MapData, tuple[int, int], list[tuple[int, int]], tuple[int, int]
+]:
     """A small floor: rooms, a hall, a cleaning trace, a no-go box, dock, robot."""
     pv = [0] * (W * H)
     room = [0] * (W * H)
@@ -184,7 +186,9 @@ def floor_from_png(path: Path):
         bucket[2] += 1
     stops = [
         (vals[0] // vals[2], vals[1] // vals[2])
-        for _, vals in sorted(centers.items(), key=lambda item: item[1][0] // item[1][2])
+        for _, vals in sorted(
+            centers.items(), key=lambda item: item[1][0] // item[1][2]
+        )
         if vals[2]
     ]
     trail: list[tuple[int, int]] = []
@@ -196,7 +200,9 @@ def floor_from_png(path: Path):
         x1, y1 = stop
         steps = max(abs(x1 - x0), abs(y1 - y0), 1)
         for step in range(1, steps + 1):
-            trail.append((x0 + (x1 - x0) * step // steps, y0 + (y1 - y0) * step // steps))
+            trail.append(
+                (x0 + (x1 - x0) * step // steps, y0 + (y1 - y0) * step // steps)
+            )
     robot = trail[-1] if trail else (width // 2, height // 2)
     data = MapData(
         raw_pixels=_pack_2bpp(pv),
@@ -243,9 +249,7 @@ def load_saved_map():
     robot = raw.get("robot_pixel")
     dock = raw.get("dock_pixel")
     trail = _pairs(raw.get("robot_trail"))
-    path = [
-        (int(p[0]), int(p[1]), bool(p[2])) for p in raw.get("cleaning_path") or []
-    ]
+    path = [(int(p[0]), int(p[1]), bool(p[2])) for p in raw.get("cleaning_path") or []]
     return (
         data,
         tuple(robot) if robot else None,
@@ -507,7 +511,10 @@ class Handler(BaseHTTPRequestHandler):
         global ROBOT_ICON
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length) if length else b""
-        if urlparse(self.path).path == "/robot.png" and body[:8] == b"\x89PNG\r\n\x1a\n":
+        if (
+            urlparse(self.path).path == "/robot.png"
+            and body[:8] == b"\x89PNG\r\n\x1a\n"
+        ):
             ROBOT_ICON = body
             self.send_response(204)
             self.end_headers()
@@ -552,7 +559,9 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     if "--check" in sys.argv:
         sample, robot, trail, dock = sample_map()
-        png = render_map_png(sample, robot_pixel=robot, robot_trail=trail, dock_pixel=dock)
+        png = render_map_png(
+            sample, robot_pixel=robot, robot_trail=trail, dock_pixel=dock
+        )
         assert png[:8] == b"\x89PNG\r\n\x1a\n", "renderer did not return a PNG"
         red = render_map_png(
             sample,

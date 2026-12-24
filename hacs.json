@@ -2,6 +2,17 @@
   "name": "Eufy Clean",
   "homeassistant": "2026.11.0",
   "render_readme": true,
-  "domains": ["vacuum", "sensor"],
+  "domains": [
+    "vacuum",
+    "sensor",
+    "binary_sensor",
+    "button",
+    "select",
+    "camera",
+    "number",
+    "scene",
+    "switch",
+    "time"
+  ],
   "iot_class": "cloud_polling"
 }

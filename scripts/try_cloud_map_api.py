@@ -12,12 +12,10 @@ This script is READ-ONLY — it only makes GET requests.
 from __future__ import annotations
 
 import asyncio
-import base64
 import importlib.util
 import json
 import os
 import sys
-import time
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -61,6 +59,7 @@ def load_credentials() -> tuple[str, str]:
 
 async def main() -> None:
     import types
+
     import aiohttp
 
     username, password = load_credentials()
@@ -68,7 +67,9 @@ async def main() -> None:
     sys.modules["eufy_clean"] = types.ModuleType("eufy_clean")
     sys.modules["eufy_clean.api"] = types.ModuleType("eufy_clean.api")
     _load_module("eufy_clean.const", COMPONENT_ROOT / "const.py")
-    _load_module("eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py")
+    _load_module(
+        "eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py"
+    )
     _load_module("eufy_clean.api.eufy_api", COMPONENT_ROOT / "api" / "eufy_api.py")
     from eufy_clean.api.eufy_api import EufyCleanApi
 
@@ -93,7 +94,6 @@ async def main() -> None:
 
     # Get auth tokens
     user_info = api.user_info
-    mqtt_creds = api.mqtt_credentials
     user_center_token = user_info.get("user_center_token", "") if user_info else ""
     gtoken = user_info.get("gtoken", "") if user_info else ""
     access_token = api._access_token or ""
@@ -255,13 +255,17 @@ async def main() -> None:
                         body = await resp.text()
 
             print(f"  Status: {status}")
-            body_str = json.dumps(body, indent=2, default=str) if isinstance(body, (dict, list)) else str(body)
+            body_str = (
+                json.dumps(body, indent=2, default=str)
+                if isinstance(body, (dict, list))
+                else str(body)
+            )
             # Truncate long responses
             if len(body_str) > 2000:
                 print(f"  Response ({len(body_str)} chars, truncated):")
                 print(f"  {body_str[:2000]}...")
             else:
-                print(f"  Response:")
+                print("  Response:")
                 print(f"  {body_str}")
 
             results[name] = {"status": status, "body": body}

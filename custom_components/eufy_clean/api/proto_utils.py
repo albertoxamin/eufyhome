@@ -40,6 +40,7 @@ def explain_fault_code(code: int) -> str | None:
     """Return the app's phrase for a numeric error or warning, if known."""
     return _fault_phrases().get(int(code))
 
+
 # Work status state mapping (from proto enum)
 WORK_STATUS_STATE_MAP = {
     0: "standby",
@@ -328,7 +329,7 @@ def is_base64_encoded(value: str) -> bool:
     # Check for padding or typical base64 characters
     try:
         # If it decodes successfully and has non-printable chars, likely base64
-        decoded = base64.b64decode(value)
+        base64.b64decode(value)
         # Check if original string only has base64 chars
         import re
 
@@ -540,7 +541,7 @@ def square_corners(x: int, y: int, size: int) -> list[tuple[int, int]]:
 
 def _fill_quad(quad: Any, corners: list[tuple[int, int]]) -> None:
     points = (quad.p0, quad.p1, quad.p2, quad.p3)
-    for point, (px, py) in zip(points, corners):
+    for point, (px, py) in zip(points, corners, strict=False):
         point.x = int(px)
         point.y = int(py)
 
@@ -1020,6 +1021,10 @@ def decode_clean_param(base64_value: str) -> dict[str, Any] | None:
                         break
                     if f == 1 and wt == 0:
                         result["clean_type"] = v
+                    elif f == 1 and wt == 2 and isinstance(v, bytes):
+                        fi, _, vi, _ = decode_protobuf_field(v, 0)
+                        if fi == 1:
+                            result["clean_type"] = vi
                     elif f == 3 and wt == 2 and isinstance(v, bytes):
                         fi, _, vi, _ = decode_protobuf_field(v, 0)
                         if fi == 1:
@@ -1086,6 +1091,7 @@ def derive_station_operation(
 def station_operation_label(operation: str) -> str:
     """Return a human-readable label for a station operation."""
     return STATION_OPERATION_LABELS.get(operation, operation.replace("_", " ").title())
+
 
 # Water level mapping
 WATER_LEVEL_MAP = {0: "empty", 1: "very_low", 2: "low", 3: "medium", 4: "high"}

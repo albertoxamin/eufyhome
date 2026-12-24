@@ -96,6 +96,11 @@
         "name": "Room"
       }
     },
+    "button": {
+      "stop_station": {
+        "name": "Stop Station"
+      }
+    },
     "select": {
       "clean_room": {
         "name": "Clean Room"
@@ -113,7 +118,19 @@
         },
         "clean_times": {
           "name": "Clean Times",
-          "description": "Number of times to clean each room (1-3)."
+          "description": "Number of times to clean each room (1-3), or a list of per-room counts."
+        },
+        "suction": {
+          "name": "Suction",
+          "description": "Suction level (quiet, standard, turbo, max) or a list of per-room levels."
+        },
+        "mop": {
+          "name": "Mop Level",
+          "description": "Mop water level (low, medium, high) or a list of per-room levels."
+        },
+        "kind": {
+          "name": "Clean Kind",
+          "description": "Cleaning mode (vacuum, mop, both) or a list of per-room modes."
         }
       }
     },
@@ -156,7 +173,10 @@
         "y1": {"name": "Y1", "description": "First corner, vertical fraction."},
         "x2": {"name": "X2", "description": "Opposite corner, horizontal fraction."},
         "y2": {"name": "Y2", "description": "Opposite corner, vertical fraction."},
-        "clean_times": {"name": "Clean Times", "description": "Passes over the area, 1 to 3."}
+        "clean_times": {"name": "Clean Times", "description": "Passes over the area, 1 to 3."},
+        "suction": {"name": "Suction", "description": "Suction level (quiet, standard, turbo, max)."},
+        "mop": {"name": "Mop Level", "description": "Mop water level (low, medium, high)."},
+        "kind": {"name": "Clean Kind", "description": "Cleaning mode (vacuum, mop, both)."}
       }
     },
     "set_zones": {
@@ -165,6 +185,36 @@
       "fields": {
         "nogo": {"name": "No-go", "description": "Rectangles as x1, y1, x2, y2 picture fractions."},
         "nomop": {"name": "No-mop", "description": "Rectangles as x1, y1, x2, y2 picture fractions."}
+      }
+    },
+    "start_scene": {
+      "name": "Start Scenario",
+      "description": "Start one scenario stored on the robot.",
+      "fields": {
+        "scene_id": {"name": "Scenario ID", "description": "Numeric scenario ID from the robot."}
+      }
+    },
+    "station": {
+      "name": "Station",
+      "description": "Wash the mop, dry the mop, empty the dust, or stop the station.",
+      "fields": {
+        "action": {"name": "Action", "description": "Station action: wash, dry, empty, or stop."}
+      }
+    },
+    "remote_move": {
+      "name": "Remote Move",
+      "description": "Drive the robot. Use brake when the button is released.",
+      "fields": {
+        "direction": {"name": "Direction", "description": "Movement direction: forward, back, left, right, or brake."},
+        "start": {"name": "Start", "description": "Set true when beginning or ending remote drive mode."}
+      }
+    },
+    "start_clean": {
+      "name": "Start Clean",
+      "description": "Start a whole-home clean. 2 passes is the cross pattern from the app.",
+      "fields": {
+        "clean_times": {"name": "Clean Times", "description": "Number of passes (1 or 2)."},
+        "edge_mop": {"name": "Edge-hugging mop", "description": "Enable edge-hugging mop mode."}
       }
     }
   }

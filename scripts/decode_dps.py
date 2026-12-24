@@ -52,7 +52,7 @@ def load_credentials() -> tuple[str, str]:
 
 def decode_protobuf_recursive(data: bytes, indent: int = 0) -> None:
     """Recursively decode and print protobuf fields."""
-    from eufy_clean.api.proto_utils import decode_varint, decode_protobuf_field
+    from eufy_clean.api.proto_utils import decode_protobuf_field
 
     prefix = "  " * indent
     pos = 0
@@ -73,7 +73,9 @@ def decode_protobuf_recursive(data: bytes, indent: int = 0) -> None:
             try:
                 text = value.decode("utf-8")
                 if all(32 <= ord(c) < 127 for c in text):
-                    print(f"{prefix}field {field_num} (string, {len(value)}B): \"{text}\"")
+                    print(
+                        f'{prefix}field {field_num} (string, {len(value)}B): "{text}"'
+                    )
                     continue
             except (UnicodeDecodeError, ValueError):
                 pass
@@ -82,8 +84,14 @@ def decode_protobuf_recursive(data: bytes, indent: int = 0) -> None:
             if len(value) >= 2:
                 try:
                     # Quick validation: try parsing first field
-                    test_fn, test_wt, test_val, test_pos = decode_protobuf_field(value, 0)
-                    if test_fn is not None and 1 <= test_fn <= 100 and test_wt in (0, 1, 2, 5):
+                    test_fn, test_wt, test_val, test_pos = decode_protobuf_field(
+                        value, 0
+                    )
+                    if (
+                        test_fn is not None
+                        and 1 <= test_fn <= 100
+                        and test_wt in (0, 1, 2, 5)
+                    ):
                         print(f"{prefix}field {field_num} (message, {len(value)}B):")
                         decode_protobuf_recursive(value, indent + 1)
                         continue
@@ -105,7 +113,7 @@ def decode_dps_value(key: str, raw_b64: str) -> None:
     """Decode a single DPS base64 value."""
     from eufy_clean.api.proto_utils import decode_varint
 
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print(f"DPS {key}: {len(raw_b64)} chars base64")
 
     try:
@@ -124,9 +132,11 @@ def decode_dps_value(key: str, raw_b64: str) -> None:
             print(f"  Length prefix: {ln} (matches remaining data)")
             data = data[pos_after:]
         else:
-            print(f"  No length prefix (first varint={ln}, remaining={len(data) - pos_after})")
+            print(
+                f"  No length prefix (first varint={ln}, remaining={len(data) - pos_after})"
+            )
 
-    print(f"  Protobuf fields:")
+    print("  Protobuf fields:")
     decode_protobuf_recursive(data, indent=2)
 
 
@@ -134,10 +144,13 @@ async def main() -> None:
     username, password = load_credentials()
 
     import types
+
     sys.modules["eufy_clean"] = types.ModuleType("eufy_clean")
     sys.modules["eufy_clean.api"] = types.ModuleType("eufy_clean.api")
     _load_module("eufy_clean.const", COMPONENT_ROOT / "const.py")
-    _load_module("eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py")
+    _load_module(
+        "eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py"
+    )
     _load_module("eufy_clean.api.eufy_api", COMPONENT_ROOT / "api" / "eufy_api.py")
     from eufy_clean.api.eufy_api import EufyCleanApi
 

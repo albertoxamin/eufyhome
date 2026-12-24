@@ -1,7 +1,7 @@
 """Eufy Clean API."""
 
 from .controllers import CloudDevice, MqttDevice
-from .eufy_api import EufyCleanApi
+from .eufy_api import EufyCleanApi, EufyCleanAuthError, EufyCleanConnectionError
 from .proto_utils import (
     CONTROL_START_SCENE_CLEAN,
     decode_clean_speed,
@@ -20,6 +20,8 @@ from .proto_utils import (
 
 __all__ = [
     "EufyCleanApi",
+    "EufyCleanAuthError",
+    "EufyCleanConnectionError",
     "CloudDevice",
     "MqttDevice",
     "decode_work_status",
