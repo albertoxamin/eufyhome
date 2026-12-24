@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 from ..proto.cloud import stream_pb2
 from .proto_utils import decode_varint
@@ -650,22 +650,17 @@ def _content_crop_box(
 ) -> tuple[int, int, int, int]:
     """Box that keeps ``margin`` pixels past non-background pixels."""
     width, height = img.size
-    min_x, min_y, max_x, max_y = width, height, -1, -1
-    for index, pixel in enumerate(img.getdata()):
-        if pixel == background:
-            continue
-        x, y = index % width, index // width
-        min_x = min(min_x, x)
-        min_y = min(min_y, y)
-        max_x = max(max_x, x)
-        max_y = max(max_y, y)
-    if max_x < 0:
+    bbox = ImageChops.difference(
+        img, Image.new(img.mode, img.size, background)
+    ).getbbox()
+    if bbox is None:
         return 0, 0, width, height
+    left, upper, right, lower = bbox
     return (
-        max(0, min_x - margin),
-        max(0, min_y - margin),
-        min(width, max_x + margin + 1),
-        min(height, max_y + margin + 1),
+        max(0, left - margin),
+        max(0, upper - margin),
+        min(width, right + margin),
+        min(height, lower + margin),
     )
 
 

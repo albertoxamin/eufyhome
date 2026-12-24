@@ -210,18 +210,9 @@ def test_metadata_and_service_docs_in_sync() -> None:
 
     assert "min_homassistant_version" not in manifest
     assert pyproject["project"]["version"] == manifest["version"]
-    assert set(hacs["domains"]) == {
-        "vacuum",
-        "sensor",
-        "binary_sensor",
-        "button",
-        "select",
-        "camera",
-        "number",
-        "scene",
-        "switch",
-        "time",
-    }
+    assert "domains" not in hacs
+    assert "iot_class" not in hacs
+    assert manifest["iot_class"] == "cloud_polling"
     assert strings == en
     assert set(strings["services"].keys()) == set(services.keys())
     for svc_name, svc_def in services.items():
