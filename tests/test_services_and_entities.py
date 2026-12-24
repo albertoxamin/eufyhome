@@ -94,6 +94,26 @@ def test_selects_sync_from_device_dps_and_coordinator() -> None:
     assert clean_extent.entity_category is EntityCategory.CONFIG
     assert clean_type.device_info == build_device_info(dev)
 
+    # Proto3 omits zero-valued enum fields inside present submessages
+    import base64
+
+    from custom_components.eufy_clean.api.proto_utils import (
+        encode_protobuf_field,
+        encode_varint,
+    )
+
+    zero_inner = (
+        encode_protobuf_field(1, 2, b"")
+        + encode_protobuf_field(3, 2, b"")
+        + encode_protobuf_field(4, 2, b"")
+    )
+    zero_outer = encode_protobuf_field(1, 2, zero_inner)
+    zero_b64 = base64.b64encode(encode_varint(len(zero_outer)) + zero_outer).decode()
+    dev.map_data({"154": zero_b64})
+    assert dev.get_clean_type() == "sweep_only"
+    assert dev.get_clean_extent() == "normal"
+    assert dev.get_mop_level() == "low"
+
 
 async def test_services_target_all_selected_and_avoid_prefix_collision(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_eufy_api
@@ -118,15 +138,22 @@ async def test_services_target_all_selected_and_avoid_prefix_collision(
         "vacuum", DOMAIN, "dev10", config_entry=mock_config_entry
     )
 
-    # Targeting only dev10 must NOT trigger dev1
+    # Targeting only dev10 must NOT trigger dev1, and single-string options work
     await hass.services.async_call(
         DOMAIN,
         "clean_rooms",
-        {"entity_id": [e10.entity_id], "room_ids": [1, 2], "clean_times": 2},
+        {
+            "entity_id": [e10.entity_id],
+            "room_ids": [1, 2],
+            "clean_times": 2,
+            "suction": "turbo",
+            "mop": "high",
+            "kind": "both",
+        },
         blocking=True,
     )
     dev1.clean_rooms.assert_not_awaited()
-    dev10.clean_rooms.assert_awaited_once_with([1, 2], 2, None, None, None)
+    dev10.clean_rooms.assert_awaited_once_with([1, 2], 2, ["turbo"], ["high"], ["both"])
 
     # Targeting both dev1 and dev10 must trigger both
     await hass.services.async_call(

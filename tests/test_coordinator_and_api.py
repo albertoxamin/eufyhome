@@ -193,3 +193,53 @@ def test_preload_bundled_icons_caches_nomop() -> None:
     preload_bundled_icons()
     assert _bundled_icon("nomop.png") is not None
     assert _bundled_icon("nogo.png") is not None
+
+
+async def test_api_non_json_401_raises_auth_error() -> None:
+    """Plain-text/HTML 401 on get_mqtt_devices still raises EufyCleanAuthError."""
+
+    class _Html401:
+        status = 401
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def json(self, **_kwargs):
+            raise ValueError("not json")
+
+    session = MagicMock()
+    session.closed = False
+    session.post = MagicMock(return_value=_Html401())
+    api = EufyCleanApi("user@example.com", "pw", session=session)
+    api._user_info = {"user_center_token": "tok", "gtoken": "g"}
+
+    with pytest.raises(EufyCleanAuthError):
+        await api.get_mqtt_devices()
+
+
+def test_tls_setup_failure_cleans_up_temp_files() -> None:
+    """If tls_set raises, _setup_tls_sync deletes the temporary cert and key files."""
+    created: list[str] = []
+    fake_client = MagicMock()
+
+    def _boom(*, certfile: str, keyfile: str) -> None:
+        created.extend([certfile, keyfile])
+        raise ValueError("bad cert")
+
+    fake_client.tls_set.side_effect = _boom
+    dev = MqttDevice(
+        {"device_id": "dev1", "device_model": "T2280", "api_type": "novel"},
+        {},
+        "udid",
+        {},
+        MagicMock(),
+    )
+
+    with pytest.raises(ValueError, match="bad cert"):
+        dev._setup_tls_sync(fake_client, "CERT", "KEY")
+
+    assert len(created) == 2
+    assert all(not os.path.exists(p) for p in created)
