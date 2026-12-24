@@ -67,8 +67,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if not await coordinator.async_setup():
         raise ConfigEntryNotReady("Failed to connect to Eufy Clean API")
 
-    # Perform initial data fetch
-    await coordinator.async_config_entry_first_refresh()
+    # Perform initial data fetch; clean up MQTT clients if startup fails
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except Exception:
+        await coordinator.async_shutdown()
+        raise
 
     hass.data[DOMAIN][entry.entry_id] = coordinator
     entry.async_on_unload(entry.add_update_listener(async_update_options))
