@@ -162,6 +162,7 @@ class EufyCleanApi:
                 headers=headers,
                 timeout=REQUEST_TIMEOUT,
             ) as resp:
+                _check_auth_response(resp.status, None)
                 result = await resp.json(content_type=None)
                 _check_auth_response(resp.status, result)
                 self._user_info = result
@@ -198,6 +199,7 @@ class EufyCleanApi:
                 headers=headers,
                 timeout=REQUEST_TIMEOUT,
             ) as resp:
+                _check_auth_response(resp.status, None)
                 result = await resp.json(content_type=None)
                 _check_auth_response(resp.status, result)
                 self._mqtt_credentials = result.get("data", {})
@@ -230,6 +232,7 @@ class EufyCleanApi:
                 headers=headers,
                 timeout=REQUEST_TIMEOUT,
             ) as resp:
+                _check_auth_response(resp.status, None)
                 result = await resp.json(content_type=None)
                 _check_auth_response(resp.status, result)
                 data = result.get("data", result)
@@ -266,6 +269,7 @@ class EufyCleanApi:
                 json={"attribute": 3},
                 timeout=REQUEST_TIMEOUT,
             ) as resp:
+                _check_auth_response(resp.status, None)
                 result = await resp.json(content_type=None)
                 _check_auth_response(resp.status, result)
                 data = result.get("data", result)
@@ -392,6 +396,7 @@ class EufyCleanApi:
                 json={"code": device_model},
                 timeout=REQUEST_TIMEOUT,
             ) as resp:
+                _check_auth_response(resp.status, None)
                 result = await resp.json(content_type=None)
                 _check_auth_response(resp.status, result)
                 if resp.status == 200:
