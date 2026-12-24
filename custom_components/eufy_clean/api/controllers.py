@@ -1068,21 +1068,30 @@ class MqttDevice(BaseDevice):
         self, client: Any, cert_pem: str, private_key: str
     ) -> tuple[str, str]:
         """Write client certificate/key temp files and configure verified TLS (executor)."""
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".pem", delete=False
-        ) as cert_file:
-            cert_file.write(cert_pem)
-            cert_path = cert_file.name
+        cert_path: str | None = None
+        key_path: str | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", suffix=".pem", delete=False
+            ) as cert_file:
+                cert_file.write(cert_pem)
+                cert_path = cert_file.name
 
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".key", delete=False
-        ) as key_file:
-            key_file.write(private_key)
-            key_path = key_file.name
-            os.chmod(key_path, 0o600)
+            with tempfile.NamedTemporaryFile(
+                mode="w", suffix=".key", delete=False
+            ) as key_file:
+                key_file.write(private_key)
+                key_path = key_file.name
+                os.chmod(key_path, 0o600)
 
-        client.tls_set(certfile=cert_path, keyfile=key_path)
-        return cert_path, key_path
+            client.tls_set(certfile=cert_path, keyfile=key_path)
+            return cert_path, key_path
+        except Exception:
+            for path in (cert_path, key_path):
+                if path:
+                    with contextlib.suppress(OSError):
+                        os.unlink(path)
+            raise
 
     async def connect(self) -> None:
         """Connect to MQTT broker."""
