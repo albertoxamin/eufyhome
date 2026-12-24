@@ -116,7 +116,8 @@ def _parse_map_pixels(data: bytes, width: int, height: int) -> list[list[int]]:
 def _parse_map_protobuf(data: bytes):
     """Parse RVC-style map protobuf; returns (width, height, pixel_bytes) or None."""
     import math
-    from eufy_clean.api.proto_utils import decode_varint, decode_protobuf_field
+
+    from eufy_clean.api.proto_utils import decode_protobuf_field, decode_varint
 
     varints: list[int] = []
     blobs: list[bytes] = []
@@ -260,6 +261,7 @@ async def main() -> None:
                 props = await api.get_device_properties(model)
                 if props:
                     import json
+
                     print(json.dumps(props, indent=2, default=str))
                 else:
                     print("  (no data returned)")
@@ -302,11 +304,11 @@ async def main() -> None:
         if volume_raw is not None:
             print(f"    Volume (DPS 161):    {volume_raw}")
         elif is_novel:
-            print(f"    Volume (DPS 161):    not present in current DPS")
+            print("    Volume (DPS 161):    not present in current DPS")
         else:
-            print(f"    Volume (DPS 161):    n/a (legacy API)")
+            print("    Volume (DPS 161):    n/a (legacy API)")
         # Dump all DPS keys with sizes
-        print(f"    DPS keys present:")
+        print("    DPS keys present:")
         for k in sorted(dps.keys(), key=lambda x: int(x) if x.isdigit() else x):
             val = dps[k]
             if isinstance(val, str):

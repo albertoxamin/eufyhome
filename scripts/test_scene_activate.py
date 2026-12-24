@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import importlib.util
 import json
 import os
@@ -61,18 +62,21 @@ async def main() -> None:
     username, password = load_credentials()
 
     import types
+
     sys.modules["eufy_clean"] = types.ModuleType("eufy_clean")
     sys.modules["eufy_clean.api"] = types.ModuleType("eufy_clean.api")
     _load_module("eufy_clean.const", COMPONENT_ROOT / "const.py")
-    _load_module("eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py")
+    _load_module(
+        "eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py"
+    )
     _load_module("eufy_clean.api.eufy_api", COMPONENT_ROOT / "api" / "eufy_api.py")
     from eufy_clean.api.eufy_api import EufyCleanApi
     from eufy_clean.api.proto_utils import (
+        decode_protobuf_field,
         decode_scene_list,
         decode_varint,
-        decode_protobuf_field,
-        encode_varint,
         encode_protobuf_field,
+        encode_varint,
     )
 
     print("Logging in to Eufy...")
@@ -105,7 +109,7 @@ async def main() -> None:
         await api.close()
         return
 
-    print(f"\nScenes on device:")
+    print("\nScenes on device:")
     for i, s in enumerate(scenes):
         print(f"  [{i}] {s['name']} (id={s['scene_id']}, enabled={s['enabled']})")
 
@@ -121,7 +125,7 @@ async def main() -> None:
         try:
             data_182 = base64.b64decode(raw_182)
             print(f"  Hex: {data_182.hex()}")
-            print(f"  Protobuf decode:")
+            print("  Protobuf decode:")
             # Strip length prefix
             ln, pos_after = decode_varint(data_182, 0)
             if 0 < ln == len(data_182) - pos_after:
@@ -155,7 +159,7 @@ async def main() -> None:
 
     def on_connect(client, userdata, flags, reason_code, properties):
         if reason_code == 0 or str(reason_code) == "Success":
-            print(f"\nConnected to MQTT broker")
+            print("\nConnected to MQTT broker")
             client.subscribe(topic_res)
             client.subscribe(topic_smart)
             client.subscribe(f"cmd/eufy_home/{device_model}/{device_id}/#")
@@ -178,8 +182,11 @@ async def main() -> None:
                         # Try to decode work status from DPS 153
                         if k == "153":
                             from eufy_clean.api.proto_utils import decode_work_status
+
                             ws = decode_work_status(v)
-                            print(f"       -> state={ws.get('state')}, mode={ws.get('mode')}")
+                            print(
+                                f"       -> state={ws.get('state')}, mode={ws.get('mode')}"
+                            )
                     else:
                         print(f"     DPS {k}: {v}")
         except Exception as e:
@@ -198,12 +205,14 @@ async def main() -> None:
     cert_file = key_file = None
 
     if cert_pem and private_key:
-        cert_file = tempfile.NamedTemporaryFile(mode="w", suffix=".pem", delete=False)
-        cert_file.write(cert_pem)
-        cert_file.close()
-        key_file = tempfile.NamedTemporaryFile(mode="w", suffix=".key", delete=False)
-        key_file.write(private_key)
-        key_file.close()
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".pem", delete=False
+        ) as cert_file:
+            cert_file.write(cert_pem)
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".key", delete=False
+        ) as key_file:
+            key_file.write(private_key)
         mqttc.tls_set(certfile=cert_file.name, keyfile=key_file.name)
         mqttc.tls_insecure_set(True)
 
@@ -221,13 +230,15 @@ async def main() -> None:
 
     def send_dps(dps_data: dict, label: str) -> None:
         msg_seq[0] += 1
-        payload_inner = json.dumps({
-            "account_id": user_id,
-            "data": dps_data,
-            "device_sn": device_id,
-            "protocol": 2,
-            "t": int(time.time() * 1000),
-        })
+        payload_inner = json.dumps(
+            {
+                "account_id": user_id,
+                "data": dps_data,
+                "device_sn": device_id,
+                "protocol": 2,
+                "t": int(time.time() * 1000),
+            }
+        )
         mqtt_message = {
             "head": {
                 "client_id": client_id,
@@ -282,10 +293,10 @@ async def main() -> None:
         ("E", "182", cmd_e, "DPS 182: method=24 + f2: { f1: scene_id }"),
     ]
 
-    print(f"\n{'='*60}")
-    print(f"Testing scene activation approaches")
+    print(f"\n{'=' * 60}")
+    print("Testing scene activation approaches")
     print(f"Scene: '{target_scene['name']}' (id={scene_id})")
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
 
     for code, dps_key, cmd_value, description in approaches:
         responses.clear()
@@ -301,7 +312,7 @@ async def main() -> None:
         send_dps({dps_key: cmd_value}, description)
 
         # Wait for response
-        print(f"  Waiting 8s for response...")
+        print("  Waiting 8s for response...")
         await asyncio.sleep(8)
 
         if responses:
@@ -310,45 +321,46 @@ async def main() -> None:
             for r in responses:
                 if "153" in r:
                     from eufy_clean.api.proto_utils import decode_work_status
+
                     ws = decode_work_status(r["153"])
                     state = ws.get("state", "?")
                     mode = ws.get("mode", "?")
                     print(f"  *** Work status: state={state}, mode={mode} ***")
                     if state == "cleaning" or mode == "scene":
-                        print(f"\n  >>> SUCCESS! Approach {code} activated the scene! <<<")
+                        print(
+                            f"\n  >>> SUCCESS! Approach {code} activated the scene! <<<"
+                        )
                         # Stop the robot after success
-                        from eufy_clean.api.proto_utils import encode_control_command, CONTROL_STOP_TASK
+                        from eufy_clean.api.proto_utils import (
+                            CONTROL_STOP_TASK,
+                            encode_control_command,
+                        )
+
                         stop_cmd = encode_control_command(CONTROL_STOP_TASK)
                         await asyncio.sleep(2)
                         send_dps({"152": stop_cmd}, "STOP")
                         await asyncio.sleep(3)
                         break
         else:
-            print(f"  No response received")
+            print("  No response received")
 
         # Brief pause between attempts
         await asyncio.sleep(2)
 
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print("Done. Check which approach triggered the device.")
 
     mqttc.loop_stop()
-    try:
+    with contextlib.suppress(Exception):
         mqttc.disconnect()
-    except Exception:
-        pass
     await api.close()
 
     if cert_file:
-        try:
+        with contextlib.suppress(Exception):
             os.unlink(cert_file.name)
-        except Exception:
-            pass
     if key_file:
-        try:
+        with contextlib.suppress(Exception):
             os.unlink(key_file.name)
-        except Exception:
-            pass
 
 
 if __name__ == "__main__":

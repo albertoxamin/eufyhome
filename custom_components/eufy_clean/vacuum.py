@@ -11,6 +11,15 @@ from homeassistant.components.vacuum import (
     VacuumActivity,
     VacuumEntityFeature,
 )
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from .api.controllers import BaseDevice
+from .const import DOMAIN, EUFY_CLEAN_SPEEDS
+from .coordinator import EufyCleanDataUpdateCoordinator
+from .entity import build_device_info
 
 try:
     from homeassistant.components.vacuum import Segment
@@ -24,21 +33,8 @@ except ImportError:
         name: str
         group: str | None = None
 
-HAS_CLEAN_AREA = hasattr(VacuumEntityFeature, "CLEAN_AREA")
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .api.controllers import BaseDevice
-from .const import (
-    DOMAIN,
-    EUFY_CLEAN_DEVICES,
-    EUFY_CLEAN_SPEEDS,
-    MANUFACTURER,
-)
-from .coordinator import EufyCleanDataUpdateCoordinator
+HAS_CLEAN_AREA = hasattr(VacuumEntityFeature, "CLEAN_AREA")
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -85,7 +81,7 @@ async def async_setup_entry(
     coordinator: EufyCleanDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
 
     entities = []
-    for device_id, device in coordinator.devices.items():
+    for device in coordinator.devices.values():
         entities.append(EufyCleanVacuum(coordinator, device))
 
     async_add_entities(entities)
@@ -125,15 +121,7 @@ class EufyCleanVacuum(
                 self._attr_supported_features | VacuumEntityFeature.CLEAN_AREA
             )
 
-        model_name = EUFY_CLEAN_DEVICES.get(device.device_model, device.device_model)
-
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.device_id)},
-            name=device.device_name or f"Eufy {model_name}",
-            manufacturer=MANUFACTURER,
-            model=model_name,
-            sw_version=device.device_model,
-        )
+        self._attr_device_info = build_device_info(device)
 
     async def async_added_to_hass(self) -> None:
         """Subscribe to live map/room updates from the device."""
@@ -278,9 +266,7 @@ class EufyCleanVacuum(
         """Get the segments (rooms) that can be cleaned."""
         return self._get_segments()
 
-    async def async_clean_segments(
-        self, segment_ids: list[str], **kwargs: Any
-    ) -> None:
+    async def async_clean_segments(self, segment_ids: list[str], **kwargs: Any) -> None:
         """Clean the specified segments (rooms)."""
         room_ids = [int(sid) for sid in segment_ids]
         await self._device.clean_rooms(room_ids)

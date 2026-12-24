@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import importlib.util
 import json
 import os
@@ -56,7 +57,7 @@ def load_credentials() -> tuple[str, str]:
 
 def decode_protobuf_full(data: bytes, depth: int = 0, max_depth: int = 5) -> list[dict]:
     """Recursively decode protobuf fields with full detail."""
-    from eufy_clean.api.proto_utils import decode_protobuf_field, decode_varint
+    from eufy_clean.api.proto_utils import decode_protobuf_field
 
     fields = []
     pos = 0
@@ -77,17 +78,13 @@ def decode_protobuf_full(data: bytes, depth: int = 0, max_depth: int = 5) -> lis
         elif wire_type == 1:  # fixed64
             field["type"] = "fixed64"
             field["value"] = value
-            try:
+            with contextlib.suppress(Exception):
                 field["as_double"] = struct.unpack("<d", struct.pack("<Q", value))[0]
-            except Exception:
-                pass
         elif wire_type == 5:  # fixed32
             field["type"] = "fixed32"
             field["value"] = value
-            try:
+            with contextlib.suppress(Exception):
                 field["as_float"] = struct.unpack("<f", struct.pack("<I", value))[0]
-            except Exception:
-                pass
         elif wire_type == 2:  # length-delimited
             field["type"] = "bytes"
             field["length"] = len(value)
@@ -161,7 +158,9 @@ def print_protobuf_tree(fields: list[dict], indent: int = 0) -> None:
             elif as_str is not None and len(as_str) > 0 and as_str.isprintable():
                 print(f"{prefix}field {fnum}: string = {as_str!r}")
             else:
-                print(f"{prefix}field {fnum}: bytes ({length}) = {hex_str[:64]}{'...' if len(hex_str) > 64 else ''}")
+                print(
+                    f"{prefix}field {fnum}: bytes ({length}) = {hex_str[:64]}{'...' if len(hex_str) > 64 else ''}"
+                )
 
 
 async def main() -> None:
@@ -172,7 +171,9 @@ async def main() -> None:
     sys.modules["eufy_clean"] = types.ModuleType("eufy_clean")
     sys.modules["eufy_clean.api"] = types.ModuleType("eufy_clean.api")
     _load_module("eufy_clean.const", COMPONENT_ROOT / "const.py")
-    _load_module("eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py")
+    _load_module(
+        "eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py"
+    )
     _load_module("eufy_clean.api.eufy_api", COMPONENT_ROOT / "api" / "eufy_api.py")
     from eufy_clean.api.eufy_api import EufyCleanApi
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import importlib.util
 import json
 import os
@@ -65,7 +66,9 @@ async def main() -> None:
     sys.modules["eufy_clean"] = types.ModuleType("eufy_clean")
     sys.modules["eufy_clean.api"] = types.ModuleType("eufy_clean.api")
     _load_module("eufy_clean.const", COMPONENT_ROOT / "const.py")
-    _load_module("eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py")
+    _load_module(
+        "eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py"
+    )
     _load_module("eufy_clean.api.eufy_api", COMPONENT_ROOT / "api" / "eufy_api.py")
     from eufy_clean.api.eufy_api import EufyCleanApi
 
@@ -129,12 +132,12 @@ async def main() -> None:
 
     def on_connect(client, userdata, flags, reason_code, properties):
         if reason_code == 0 or str(reason_code) == "Success":
-            print(f"\n  Connected to MQTT broker")
+            print("\n  Connected to MQTT broker")
             for t in topics:
                 result = client.subscribe(t)
                 print(f"  Subscribed: {t} (rc={result[0]})")
             print(f"\n  Listening for {LISTEN_SECONDS}s... Start cleaning now!")
-            print(f"  (NO commands will be sent)\n")
+            print("  (NO commands will be sent)\n")
             connected_event.set()
         else:
             print(f"  MQTT connect failed: {reason_code}")
@@ -157,7 +160,9 @@ async def main() -> None:
                 data = json.loads(data)
             dps = data.get("data", {})
             if dps:
-                dps_keys = sorted(dps.keys(), key=lambda x: int(x) if x.isdigit() else x)
+                dps_keys = sorted(
+                    dps.keys(), key=lambda x: int(x) if x.isdigit() else x
+                )
                 has_map_data = any(k in {"165", "166", "170", "171"} for k in dps_keys)
 
                 # Save if it contains map/path data
@@ -165,11 +170,17 @@ async def main() -> None:
                     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
                     ts_int = int(ts)
                     for k in dps_keys:
-                        if k in {"165", "166", "170", "171"} and isinstance(dps[k], str) and len(dps[k]) > 4:
+                        if (
+                            k in {"165", "166", "170", "171"}
+                            and isinstance(dps[k], str)
+                            and len(dps[k]) > 4
+                        ):
                             fname = OUTPUT_DIR / f"dps{k}_wildcard_{ts_int}.b64"
                             fname.write_text(dps[k])
                             raw = base64.b64decode(dps[k])
-                            (OUTPUT_DIR / f"dps{k}_wildcard_{ts_int}.bin").write_bytes(raw)
+                            (OUTPUT_DIR / f"dps{k}_wildcard_{ts_int}.bin").write_bytes(
+                                raw
+                            )
                             print(f"  *** SAVED DPS {k}: {len(raw)} bytes")
         except Exception:
             pass
@@ -187,13 +198,15 @@ async def main() -> None:
             preview = payload_raw[:100].decode(errors="replace")
             print(f"  {marker} #{msg_num:>3d} [{topic}] ({size}B) {preview[:80]}")
 
-        all_messages.append({
-            "ts": ts,
-            "topic": topic,
-            "size": size,
-            "dps_keys": dps_keys,
-            "has_map_data": has_map_data,
-        })
+        all_messages.append(
+            {
+                "ts": ts,
+                "topic": topic,
+                "size": size,
+                "dps_keys": dps_keys,
+                "has_map_data": has_map_data,
+            }
+        )
 
     client = mqtt.Client(
         callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
@@ -204,12 +217,14 @@ async def main() -> None:
     private_key = mqtt_creds.get("private_key", "")
     cert_file = key_file = None
     if cert_pem and private_key:
-        cert_file = tempfile.NamedTemporaryFile(mode="w", suffix=".pem", delete=False)
-        cert_file.write(cert_pem)
-        cert_file.close()
-        key_file = tempfile.NamedTemporaryFile(mode="w", suffix=".key", delete=False)
-        key_file.write(private_key)
-        key_file.close()
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".pem", delete=False
+        ) as cert_file:
+            cert_file.write(cert_pem)
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".key", delete=False
+        ) as key_file:
+            key_file.write(private_key)
         client.tls_set(certfile=cert_file.name, keyfile=key_file.name)
         client.tls_insecure_set(True)
 
@@ -235,35 +250,31 @@ async def main() -> None:
         print("\nInterrupted.")
 
     client.loop_stop()
-    try:
+    with contextlib.suppress(Exception):
         client.disconnect()
-    except Exception:
-        pass
     await api.close()
 
     if cert_file:
-        try:
+        with contextlib.suppress(Exception):
             os.unlink(cert_file.name)
-        except Exception:
-            pass
     if key_file:
-        try:
+        with contextlib.suppress(Exception):
             os.unlink(key_file.name)
-        except Exception:
-            pass
 
     # Summary
     print(f"\n{'=' * 60}")
     print(f"Summary: {len(all_messages)} messages in {LISTEN_SECONDS}s")
-    print(f"\nTopics seen:")
+    print("\nTopics seen:")
     for topic, timestamps in sorted(topic_messages.items()):
         print(f"  {len(timestamps):>4d} msgs  {topic}")
 
     map_msgs = [m for m in all_messages if m["has_map_data"]]
     if map_msgs:
-        print(f"\n*** Found {len(map_msgs)} messages with map/path data (DPS 165/166/170/171)")
+        print(
+            f"\n*** Found {len(map_msgs)} messages with map/path data (DPS 165/166/170/171)"
+        )
     else:
-        print(f"\n  No map/path data (DPS 165/166/170/171) found on any topic.")
+        print("\n  No map/path data (DPS 165/166/170/171) found on any topic.")
     print()
 
 

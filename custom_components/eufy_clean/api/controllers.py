@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
+import os
+import tempfile
+import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -19,6 +24,7 @@ from ..const import (
     LEGACY_DPS_MAP,
     NOVEL_DPS_MAP,
 )
+from .eufy_api import REQUEST_TIMEOUT, _check_auth_response
 from .map_commands import build_map_get_all_command, build_set_zones_command
 from .map_stream import MapStreamHandler, render_settings_from_options
 from .proto_utils import (
@@ -41,11 +47,9 @@ from .proto_utils import (
     decode_consumables,
     decode_dnd,
     decode_error_code,
-    explain_fault_code,
     decode_scene_list,
     decode_station_status,
     decode_work_status,
-    enrich_station_status,
     encode_clean_param,
     encode_control_command,
     encode_dnd,
@@ -53,9 +57,11 @@ from .proto_utils import (
     encode_rooms_custom_command,
     encode_scene_clean_command,
     encode_square_clean_command,
-    encode_zones_clean_command,
     encode_station_auto_cfg,
     encode_station_manual_cmd,
+    encode_zones_clean_command,
+    enrich_station_status,
+    explain_fault_code,
     is_base64_encoded,
     parse_rooms_from_map_dps,
 )
@@ -67,10 +73,12 @@ def _named_fault(code: int, fallback: str) -> str:
     """Prefer the short legacy phrase, then the app enum phrase."""
     return EUFY_CLEAN_ERROR_CODES.get(code) or explain_fault_code(code) or fallback
 
+
 # Work statuses where the robot is moving on the map (cleaning, returning, etc.)
 _ACTIVE_MAP_STATUSES = frozenset(
     {"cleaning", "go_home", "cruising", "remote_ctrl", "fast_mapping"}
 )
+
 
 class BaseDevice:
     """Base class for Eufy Clean devices."""
@@ -83,6 +91,7 @@ class BaseDevice:
         self._api_type = device_config.get("api_type", "legacy")
         self._dps = device_config.get("dps", {})
         self._robovac_data: dict[str, Any] = {}
+        self._data_lock = threading.RLock()
         self._novel_api = self._api_type == "novel"
         self._dps_map = NOVEL_DPS_MAP if self._novel_api else LEGACY_DPS_MAP
         self._update_callbacks: list[Callable[[], None]] = []
@@ -161,26 +170,29 @@ class BaseDevice:
                 _LOGGER.error("Error in update callback: %s", err)
 
     def map_data(self, dps: dict[str, Any]) -> None:
-        """Map DPS data to robovac data."""
+        """Map DPS data to robovac data (thread-safe for MQTT callbacks)."""
         mapped_values = set(self._dps_map.values())
-        for key, value in dps.items():
-            matched = False
-            for map_key, map_value in self._dps_map.items():
-                if map_value == key:
-                    self._robovac_data[map_key] = value
-                    matched = True
-            # Store unmapped DPS keys by raw key so map/camera can use them
-            if not matched and key not in mapped_values:
-                self._robovac_data[key] = value
+        with self._data_lock:
+            updated = dict(self._robovac_data)
+            for key, value in dps.items():
+                matched = False
+                for map_key, map_value in self._dps_map.items():
+                    if map_value == key:
+                        updated[map_key] = value
+                        matched = True
+                # Store unmapped DPS keys by raw key so map/camera can use them
+                if not matched and key not in mapped_values:
+                    updated[key] = value
 
-        map_dps_key = self._dps_map.get("MAP_DATA")
-        if map_dps_key and map_dps_key in dps:
-            rooms = parse_rooms_from_map_dps(dps[map_dps_key])
-            if rooms:
-                self._robovac_data["ROOMS"] = rooms
-                _LOGGER.debug("Parsed %d rooms from MAP_DATA DPS", len(rooms))
+            map_dps_key = self._dps_map.get("MAP_DATA")
+            if map_dps_key and map_dps_key in dps:
+                rooms = parse_rooms_from_map_dps(dps[map_dps_key])
+                if rooms:
+                    updated["ROOMS"] = rooms
+                    _LOGGER.debug("Parsed %d rooms from MAP_DATA DPS", len(rooms))
 
-        _LOGGER.debug("Mapped data: %s", self._robovac_data)
+            self._robovac_data = updated
+            _LOGGER.debug("Mapped data: %s", self._robovac_data)
         self._notify_update()
 
     def get_battery_level(self) -> int:
@@ -357,6 +369,42 @@ class BaseDevice:
         """Locate the vacuum."""
         await self.send_command({self._dps_map["FIND_ROBOT"]: True})
 
+    def get_clean_params(self) -> dict[str, Any]:
+        """Get decoded cleaning parameters from DPS 154."""
+        if not self._novel_api:
+            return {}
+        raw = self._robovac_data.get("CLEANING_PARAMETERS", "")
+        if not raw or not isinstance(raw, str):
+            return {}
+        return decode_clean_param(raw) or {}
+
+    def get_clean_type(self) -> str | None:
+        """Get current cleaning type (sweep_only, mop_only, sweep_and_mop)."""
+        raw = self.get_clean_params().get("clean_type")
+        return {
+            CLEAN_TYPE_SWEEP_ONLY: "sweep_only",
+            CLEAN_TYPE_MOP_ONLY: "mop_only",
+            CLEAN_TYPE_SWEEP_AND_MOP: "sweep_and_mop",
+        }.get(raw)
+
+    def get_mop_level(self) -> str | None:
+        """Get current mop water level (low, medium, high)."""
+        raw = self.get_clean_params().get("mop_level")
+        return {
+            MOP_LEVEL_LOW: "low",
+            MOP_LEVEL_MEDIUM: "medium",
+            MOP_LEVEL_HIGH: "high",
+        }.get(raw)
+
+    def get_clean_extent(self) -> str | None:
+        """Get current cleaning extent/intensity (normal, narrow, quick)."""
+        raw = self.get_clean_params().get("clean_extent")
+        return {
+            CLEAN_EXTENT_NORMAL: "normal",
+            CLEAN_EXTENT_NARROW: "narrow",
+            CLEAN_EXTENT_QUICK: "quick",
+        }.get(raw)
+
     async def set_clean_type(self, clean_type: str) -> None:
         """Set cleaning type (sweep_only, mop_only, sweep_and_mop)."""
         if not self._novel_api:
@@ -494,9 +542,7 @@ class BaseDevice:
             releases=floor.releases if floor else 0,
         )
         await self.send_command({self._dps_map["PLAY_PAUSE"]: command})
-        _LOGGER.info(
-            "Started square clean centre=(%s,%s) side=%s cm", x, y, size
-        )
+        _LOGGER.info("Started square clean centre=(%s,%s) side=%s cm", x, y, size)
 
     def _floor_ids(self) -> tuple[int, int]:
         handler = getattr(self, "_map_handler", None)
@@ -628,7 +674,9 @@ class BaseDevice:
         DPS 155 is a RemoteCtrl protobuf. Wheels run after START_RC_CLEAN.
         """
         try:
-            value = {"brake": 0, "forward": 1, "back": 2, "left": 3, "right": 4}[direction]
+            value = {"brake": 0, "forward": 1, "back": 2, "left": 3, "right": 4}[
+                direction
+            ]
         except KeyError:
             _LOGGER.error("Invalid remote direction: %s", direction)
             return
@@ -673,9 +721,7 @@ class BaseDevice:
         end_minute: int = 0,
     ) -> None:
         """Set Do Not Disturb status and schedule."""
-        command = encode_dnd(
-            enabled, start_hour, end_hour, start_minute, end_minute
-        )
+        command = encode_dnd(enabled, start_hour, end_hour, start_minute, end_minute)
         await self.send_command({self._dps_map.get("DND", "157"): command})
 
     def get_boost_iq(self) -> bool:
@@ -718,8 +764,7 @@ class BaseDevice:
         names = self.get_room_names()
         if names:
             return [
-                {"id": room_id, "name": name}
-                for room_id, name in sorted(names.items())
+                {"id": room_id, "name": name} for room_id, name in sorted(names.items())
             ]
         rooms = self._robovac_data.get("ROOMS", [])
         return rooms if isinstance(rooms, list) else []
@@ -835,8 +880,12 @@ class CloudDevice(BaseDevice):
         """Connect to device."""
         await self.update()
 
-    async def update(self) -> None:
+    async def update(self, prefetched_dps: dict[str, Any] | None = None) -> None:
         """Update device data from cloud."""
+        if prefetched_dps is not None:
+            self.map_data(prefetched_dps)
+            return
+
         headers = {
             "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
             "user-agent": "EufyHome-Android-3.1.3-753",
@@ -853,8 +902,10 @@ class CloudDevice(BaseDevice):
             async with self._session.get(
                 "https://api.eufylife.com/v1/device/v2",
                 headers=headers,
+                timeout=REQUEST_TIMEOUT,
             ) as resp:
-                result = await resp.json()
+                result = await resp.json(content_type=None)
+                _check_auth_response(resp.status, result)
                 data = result.get("data", result)
                 devices = data.get("devices", [])
 
@@ -863,7 +914,7 @@ class CloudDevice(BaseDevice):
                         dps = device.get("dps", {})
                         self.map_data(dps)
                         break
-        except aiohttp.ClientError as err:
+        except (aiohttp.ClientError, TimeoutError) as err:
             _LOGGER.error("Failed to update device %s: %s", self._device_id, err)
 
     async def send_command(self, data: dict[str, Any]) -> None:
@@ -906,7 +957,8 @@ class MqttDevice(BaseDevice):
     def map_data(self, dps: dict[str, Any]) -> None:
         """Map DPS data and merge any room list into the live map handler."""
         super().map_data(dps)
-        rooms = self._robovac_data.get("ROOMS", [])
+        with self._data_lock:
+            rooms = list(self._robovac_data.get("ROOMS", []))
         if rooms:
             names = {
                 int(room["id"]): room["name"]
@@ -1012,6 +1064,35 @@ class MqttDevice(BaseDevice):
         await self.send_command(build_map_get_all_command())
         self._map_requested = True
 
+    def _setup_tls_sync(
+        self, client: Any, cert_pem: str, private_key: str
+    ) -> tuple[str, str]:
+        """Write client certificate/key temp files and configure verified TLS (executor)."""
+        cert_path: str | None = None
+        key_path: str | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", suffix=".pem", delete=False
+            ) as cert_file:
+                cert_file.write(cert_pem)
+                cert_path = cert_file.name
+
+            with tempfile.NamedTemporaryFile(
+                mode="w", suffix=".key", delete=False
+            ) as key_file:
+                key_file.write(private_key)
+                key_path = key_file.name
+                os.chmod(key_path, 0o600)
+
+            client.tls_set(certfile=cert_path, keyfile=key_path)
+            return cert_path, key_path
+        except Exception:
+            for path in (cert_path, key_path):
+                if path:
+                    with contextlib.suppress(OSError):
+                        os.unlink(path)
+            raise
+
     async def connect(self) -> None:
         """Connect to MQTT broker."""
         try:
@@ -1026,33 +1107,17 @@ class MqttDevice(BaseDevice):
 
             self._mqtt_client = mqtt_client.Client(client_id=client_id)
 
-            # Set up TLS with certificate
+            # Set up verified TLS with client certificate off the event loop
             cert_pem = self._mqtt_credentials.get("certificate_pem", "")
             private_key = self._mqtt_credentials.get("private_key", "")
 
             if cert_pem and private_key:
-                # Write certs to temp files (in production, use proper cert handling)
-                import os
-                import tempfile
-
-                with tempfile.NamedTemporaryFile(
-                    mode="w", suffix=".pem", delete=False
-                ) as cert_file:
-                    cert_file.write(cert_pem)
-                    self._cert_path = cert_file.name
-
-                with tempfile.NamedTemporaryFile(
-                    mode="w", suffix=".key", delete=False
-                ) as key_file:
-                    key_file.write(private_key)
-                    self._key_path = key_file.name
-                    os.chmod(self._key_path, 0o600)
-
-                self._mqtt_client.tls_set(
-                    certfile=self._cert_path,
-                    keyfile=self._key_path,
+                self._cert_path, self._key_path = await asyncio.to_thread(
+                    self._setup_tls_sync,
+                    self._mqtt_client,
+                    cert_pem,
+                    private_key,
                 )
-                self._mqtt_client.tls_insecure_set(True)
 
             # Set callbacks
             self._mqtt_client.on_connect = self._on_connect
@@ -1064,7 +1129,6 @@ class MqttDevice(BaseDevice):
             if endpoint:
                 self._mqtt_client.connect_async(endpoint, 8883)
                 self._mqtt_client.loop_start()
-                import asyncio
 
                 for _ in range(20):
                     if self._connected:
@@ -1097,9 +1161,9 @@ class MqttDevice(BaseDevice):
     def _update_map_tracking(self) -> None:
         """Sync live trail accumulation with the current work status."""
         work_status = self.get_work_status()
-        if (
-            work_status == "cleaning"
-            and self._last_work_status not in (None, "cleaning")
+        if work_status == "cleaning" and self._last_work_status not in (
+            None,
+            "cleaning",
         ):
             self._map_handler.clear_trail_on_new_session()
         self._last_work_status = work_status
@@ -1139,13 +1203,17 @@ class MqttDevice(BaseDevice):
         self._connected = False
         _LOGGER.warning("Disconnected from MQTT broker with code %d", rc)
 
-    async def update(self) -> None:
-        """Update device data via HTTP API."""
+    async def update(self, prefetched_dps: dict[str, Any] | None = None) -> None:
+        """Update device data via HTTP API or prefetched coordinator DPS."""
         work_status = self.get_work_status()
         # Ask until a floor exists. A single request at startup is easy to miss,
         # and saved room names used to stop the retries.
         if work_status in _ACTIVE_MAP_STATUSES or not self.has_map_stream():
             await self.request_map_download()
+
+        if prefetched_dps is not None:
+            self.map_data(prefetched_dps)
+            return
 
         headers = {
             "user-agent": "EufyHome-Android-3.1.3-753",
@@ -1166,8 +1234,10 @@ class MqttDevice(BaseDevice):
                 "https://aiot-clean-api-pr.eufylife.com/app/devicerelation/get_device_list",
                 headers=headers,
                 json={"attribute": 3},
+                timeout=REQUEST_TIMEOUT,
             ) as resp:
-                result = await resp.json()
+                result = await resp.json(content_type=None)
+                _check_auth_response(resp.status, result)
                 data = result.get("data", result)
 
                 if data.get("devices"):
@@ -1179,7 +1249,7 @@ class MqttDevice(BaseDevice):
                             dps = device.get("dps", {})
                             self.map_data(dps)
                             break
-        except aiohttp.ClientError as err:
+        except (aiohttp.ClientError, TimeoutError) as err:
             _LOGGER.error("Failed to update MQTT device %s: %s", self._device_id, err)
 
     async def send_command(self, data: dict[str, Any]) -> None:
@@ -1189,8 +1259,6 @@ class MqttDevice(BaseDevice):
             return
 
         try:
-            import time
-
             user_id = self._mqtt_credentials.get("user_id", "")
             app_name = self._mqtt_credentials.get("app_name", "eufy_home")
             client_id = f"android-{app_name}-eufy_android_{self._openudid}_{user_id}"
@@ -1230,20 +1298,28 @@ class MqttDevice(BaseDevice):
         except Exception as err:
             _LOGGER.error("Failed to send MQTT command: %s", err)
 
-    async def disconnect(self) -> None:
-        """Disconnect from MQTT broker."""
-        if self._mqtt_client:
-            self._mqtt_client.loop_stop()
-            self._mqtt_client.disconnect()
-            self._connected = False
+    @staticmethod
+    def _disconnect_sync(
+        client: Any, cert_path: str | None, key_path: str | None
+    ) -> None:
+        """Stop MQTT loop, disconnect client, and unlink temp TLS files (executor)."""
+        if client is not None:
+            client.disconnect()
+            client.loop_stop()
 
-        import os
-
-        for path in (self._cert_path, self._key_path):
+        for path in (cert_path, key_path):
             if path:
-                try:
+                with contextlib.suppress(OSError):
                     os.unlink(path)
-                except OSError:
-                    pass
+
+    async def disconnect(self) -> None:
+        """Disconnect from MQTT broker off the event loop."""
+        client = self._mqtt_client
+        cert_path = self._cert_path
+        key_path = self._key_path
+        self._mqtt_client = None
         self._cert_path = None
         self._key_path = None
+        self._connected = False
+
+        await asyncio.to_thread(self._disconnect_sync, client, cert_path, key_path)

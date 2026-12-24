@@ -6,14 +6,15 @@ import logging
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api.controllers import BaseDevice
-from .const import DOMAIN, EUFY_CLEAN_DEVICES, MANUFACTURER
+from .const import DOMAIN
 from .coordinator import EufyCleanDataUpdateCoordinator
+from .entity import build_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ async def async_setup_entry(
     coordinator: EufyCleanDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
 
     entities = []
-    for device_id, device in coordinator.devices.items():
+    for device in coordinator.devices.values():
         entities.append(EufyCleanLocateButton(coordinator, device))
         if device.is_novel_api:
             entities.append(EufyCleanStopStationButton(coordinator, device))
@@ -46,6 +47,7 @@ class EufyCleanLocateButton(
     _attr_has_entity_name = True
     _attr_name = "Locate"
     _attr_icon = "mdi:map-marker"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(
         self,
@@ -56,32 +58,11 @@ class EufyCleanLocateButton(
         super().__init__(coordinator)
         self._device = device
         self._attr_unique_id = f"{device.device_id}_locate"
-
-        model_name = EUFY_CLEAN_DEVICES.get(device.device_model, device.device_model)
-
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.device_id)},
-            name=device.device_name or f"Eufy {model_name}",
-            manufacturer=MANUFACTURER,
-            model=model_name,
-            sw_version=device.device_model,
-        )
+        self._attr_device_info = build_device_info(device)
 
     async def async_press(self) -> None:
         """Handle the button press."""
         await self._device.locate()
-
-
-def _make_device_info(device: BaseDevice) -> DeviceInfo:
-    """Build DeviceInfo for a device."""
-    model_name = EUFY_CLEAN_DEVICES.get(device.device_model, device.device_model)
-    return DeviceInfo(
-        identifiers={(DOMAIN, device.device_id)},
-        name=device.device_name or f"Eufy {model_name}",
-        manufacturer=MANUFACTURER,
-        model=model_name,
-        sw_version=device.device_model,
-    )
 
 
 class EufyCleanStopStationButton(
@@ -102,7 +83,7 @@ class EufyCleanStopStationButton(
         super().__init__(coordinator)
         self._device = device
         self._attr_unique_id = f"{device.device_id}_stop_station"
-        self._attr_device_info = _make_device_info(device)
+        self._attr_device_info = build_device_info(device)
 
     def _station_status(self) -> dict:
         if self.coordinator.data and self._device.device_id in self.coordinator.data:
@@ -141,7 +122,7 @@ class EufyCleanDryMopButton(
         super().__init__(coordinator)
         self._device = device
         self._attr_unique_id = f"{device.device_id}_dry_mop"
-        self._attr_device_info = _make_device_info(device)
+        self._attr_device_info = build_device_info(device)
 
     @property
     def available(self) -> bool:
@@ -176,7 +157,7 @@ class EufyCleanWashMopButton(
         super().__init__(coordinator)
         self._device = device
         self._attr_unique_id = f"{device.device_id}_wash_mop"
-        self._attr_device_info = _make_device_info(device)
+        self._attr_device_info = build_device_info(device)
 
     @property
     def available(self) -> bool:
@@ -211,7 +192,7 @@ class EufyCleanEmptyDustBinButton(
         super().__init__(coordinator)
         self._device = device
         self._attr_unique_id = f"{device.device_id}_empty_dust_bin"
-        self._attr_device_info = _make_device_info(device)
+        self._attr_device_info = build_device_info(device)
 
     @property
     def available(self) -> bool:

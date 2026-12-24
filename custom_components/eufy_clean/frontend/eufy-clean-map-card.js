@@ -1,4 +1,19 @@
 class EufyCleanMapCard extends HTMLElement {
+  constructor() {
+    super();
+    this._pollMs = 0;
+    this._holdTimers = new Set();
+    this._onVisibilityChange = () => {
+      if (document.hidden) {
+        this._clearHoldTimers(true);
+      }
+      this._updatePolling();
+      if (!document.hidden) {
+        this._refreshImage();
+      }
+    };
+  }
+
   setConfig(config) {
     if (!config.camera || !config.vacuum) {
       throw new Error("Set camera and vacuum entity ids");
@@ -35,6 +50,7 @@ class EufyCleanMapCard extends HTMLElement {
 
   _build() {
     this._built = true;
+    const shadow = this.shadowRoot || this.attachShadow({ mode: "open" });
     const root = document.createElement("ha-card");
     root.innerHTML = `
       <style>
@@ -96,6 +112,7 @@ class EufyCleanMapCard extends HTMLElement {
         .pad .sides { display: flex; gap: 72px; }
         .pad button { width: 52px; height: 52px; border-radius: 50%; background: var(--secondary-background-color, #f2f2f2); font-size: 18px; }
         .note { min-height: 1.2em; padding: 0 12px; color: var(--secondary-text-color, #6b6b6b); }
+        .note.error { color: var(--error-color, #db4437); }
       </style>
       <div class="map">
         <img class="mapshot" alt="Map">
@@ -126,7 +143,7 @@ class EufyCleanMapCard extends HTMLElement {
         <div class="pad"></div>
       </div>
     `;
-    this.appendChild(root);
+    shadow.replaceChildren(root);
     this._img = root.querySelector(".mapshot");
     this._svg = root.querySelector("svg");
     this._badges = root.querySelector(".badges");
@@ -198,19 +215,73 @@ class EufyCleanMapCard extends HTMLElement {
     this._svg.addEventListener("pointermove", (event) => this._move(event));
     this._svg.addEventListener("pointerup", (event) => this._up(event));
     this._svg.addEventListener("pointercancel", (event) => this._up(event));
-    this._timer = setInterval(() => this._refreshImage(), 1000);
+    this._updatePolling();
   }
 
   connectedCallback() {
-    if (this._built && !this._timer) {
-      this._timer = setInterval(() => this._refreshImage(), 1000);
-      this._refreshImage();
+    if (this._onVisibilityChange) {
+      document.addEventListener("visibilitychange", this._onVisibilityChange);
+    }
+    if (this._built) {
+      this._updatePolling();
+      if (!document.hidden) {
+        this._refreshImage();
+      }
     }
   }
 
   disconnectedCallback() {
-    clearInterval(this._timer);
-    this._timer = null;
+    if (this._onVisibilityChange) {
+      document.removeEventListener("visibilitychange", this._onVisibilityChange);
+    }
+    this._stopPolling();
+    this._clearHoldTimers(true);
+  }
+
+  _desiredPollInterval() {
+    if (document.hidden || !this.isConnected) {
+      return 0;
+    }
+    const vac =
+      this._hass &&
+      this._hass.states &&
+      this._config &&
+      this._hass.states[this._config.vacuum];
+    const state = vac ? vac.state : "";
+    if (state === "cleaning" || state === "returning") {
+      return 1500;
+    }
+    return 15000;
+  }
+
+  _stopPolling() {
+    if (this._timer) {
+      clearInterval(this._timer);
+      this._timer = null;
+    }
+    this._pollMs = 0;
+  }
+
+  _updatePolling() {
+    const ms = this._desiredPollInterval();
+    if (ms === this._pollMs) {
+      return;
+    }
+    this._stopPolling();
+    if (ms > 0) {
+      this._pollMs = ms;
+      this._timer = setInterval(() => this._refreshImage(), ms);
+    }
+  }
+
+  _clearHoldTimers(sendBrake) {
+    if (!this._holdTimers || !this._holdTimers.size) {
+      return;
+    }
+    for (const stop of Array.from(this._holdTimers)) {
+      stop(sendBrake);
+    }
+    this._holdTimers.clear();
   }
 
   _chip(label, onClick) {
@@ -237,6 +308,7 @@ class EufyCleanMapCard extends HTMLElement {
       };
     }
     this._syncScenes(camera);
+    this._updatePolling();
     this._paint();
   }
 
@@ -268,7 +340,7 @@ class EufyCleanMapCard extends HTMLElement {
   }
 
   _refreshImage() {
-    if (!this._hass || !this._img || this._loading) {
+    if (document.hidden || !this._hass || !this._img || this._loading) {
       return;
     }
     const camera = this._hass.states[this._config.camera];
@@ -291,9 +363,31 @@ class EufyCleanMapCard extends HTMLElement {
     preload.src = url;
   }
 
-  _message(text) {
+  _message(text, isError = false) {
     if (this._note) {
       this._note.textContent = text;
+      this._note.classList.toggle("error", Boolean(isError && text));
+    }
+  }
+
+  async _callService(domain, service, data, target, notifyOnError, returnResponse) {
+    if (!this._hass) {
+      return null;
+    }
+    try {
+      return await this._hass.callService(
+        domain,
+        service,
+        data,
+        target,
+        notifyOnError,
+        returnResponse
+      );
+    } catch (err) {
+      const msg = (err && err.message) ? err.message : String(err || "Service call failed");
+      console.error(`eufy-clean-map-card: ${domain}.${service} failed`, err);
+      this._message("Error: " + msg, true);
+      return null;
     }
   }
 
@@ -489,7 +583,7 @@ class EufyCleanMapCard extends HTMLElement {
     if (this._mode !== "rooms") {
       return;
     }
-    const result = await this._hass.callService(
+    const result = await this._callService(
       "eufy_clean",
       "map_point",
       { entity_id: this._config.camera, x: point[0], y: point[1] },
@@ -497,6 +591,9 @@ class EufyCleanMapCard extends HTMLElement {
       true,
       true
     );
+    if (!result) {
+      return;
+    }
     const body = (result && result.response) || result || {};
     const roomId = Number(body.room_id || 0);
     if (!roomId) {
@@ -564,11 +661,14 @@ class EufyCleanMapCard extends HTMLElement {
   }
 
   async _saveZones() {
-    await this._hass.callService("eufy_clean", "set_zones", {
+    const res = await this._callService("eufy_clean", "set_zones", {
       entity_id: this._config.vacuum,
       nogo: this._rects("nogo"),
       nomop: this._rects("nomop"),
     });
+    if (res === null) {
+      return;
+    }
     this._selected = null;
     this._dirty = false;
     this._message("Saved");
@@ -576,7 +676,7 @@ class EufyCleanMapCard extends HTMLElement {
 
   async _startClean() {
     if (this._mode === "rooms") {
-      await this._hass.callService("eufy_clean", "clean_rooms", {
+      const res = await this._callService("eufy_clean", "clean_rooms", {
         entity_id: this._config.vacuum,
         room_ids: this._rooms.map((room) => room.id),
         suction: this._rooms.map((room) => room.suction || "standard"),
@@ -584,11 +684,13 @@ class EufyCleanMapCard extends HTMLElement {
         kind: this._rooms.map((room) => room.kind || "both"),
         clean_times: this._rooms.map((room) => Number(room.times || 1)),
       });
-      this._message("Rooms started");
+      if (res !== null) {
+        this._message("Rooms started");
+      }
       return;
     }
     if (this._mode === "area" && this._areas.length) {
-      await this._hass.callService("eufy_clean", "clean_area", {
+      const res = await this._callService("eufy_clean", "clean_area", {
         entity_id: this._config.vacuum,
         areas: this._areas.map(([x1, y1, x2, y2]) => [
           Math.min(x1, x2),
@@ -601,15 +703,19 @@ class EufyCleanMapCard extends HTMLElement {
         kind: this._areaJob.kind,
         clean_times: Number(this._areaJob.times || 1),
       });
-      this._message(this._areas.length > 1 ? this._areas.length + " areas started" : "Area started");
+      if (res !== null) {
+        this._message(this._areas.length > 1 ? this._areas.length + " areas started" : "Area started");
+      }
       return;
     }
-    await this._hass.callService("eufy_clean", "start_clean", {
+    const res = await this._callService("eufy_clean", "start_clean", {
       entity_id: this._config.vacuum,
       clean_times: Number(this._homeJob.times || 1),
       edge_mop: !!this._homeJob.edge,
     });
-    this._message("Whole home started");
+    if (res !== null) {
+      this._message("Whole home started");
+    }
   }
 
   _drawOverlay() {
@@ -710,7 +816,7 @@ class EufyCleanMapCard extends HTMLElement {
       return;
     }
     this._scenesPanel.replaceChildren(
-      ...scenes.map((scene) => this._chip(scene.name, () => this._hass.callService("eufy_clean", "start_scene", {
+      ...scenes.map((scene) => this._chip(scene.name, () => this._callService("eufy_clean", "start_scene", {
         entity_id: this._config.vacuum,
         scene_id: scene.scene_id,
       })))
@@ -722,27 +828,34 @@ class EufyCleanMapCard extends HTMLElement {
     button.textContent = label;
     let timer = null;
     const send = (start) => this._remote(direction, start);
-    button.addEventListener("pointerdown", (event) => {
-      event.preventDefault();
-      button.setPointerCapture(event.pointerId);
-      send(true);
-      timer = setInterval(() => send(false), 200);
-    });
-    const stop = () => {
+    const stop = (sendBrake = true) => {
       if (!timer) {
         return;
       }
       clearInterval(timer);
       timer = null;
-      this._remote("brake", false);
+      this._holdTimers.delete(stop);
+      if (sendBrake) {
+        this._remote("brake", false);
+      }
     };
-    button.addEventListener("pointerup", stop);
-    button.addEventListener("pointercancel", stop);
+    button.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      if (timer) {
+        stop(false);
+      }
+      button.setPointerCapture(event.pointerId);
+      send(true);
+      timer = setInterval(() => send(false), 200);
+      this._holdTimers.add(stop);
+    });
+    button.addEventListener("pointerup", () => stop(true));
+    button.addEventListener("pointercancel", () => stop(true));
     return button;
   }
 
   _stationCmd(action) {
-    return this._hass.callService("eufy_clean", "station", {
+    return this._callService("eufy_clean", "station", {
       entity_id: this._config.vacuum,
       action: action,
     });
@@ -756,7 +869,7 @@ class EufyCleanMapCard extends HTMLElement {
     if (start) {
       data.start = true;
     }
-    return this._hass.callService("eufy_clean", "remote_move", data);
+    return this._callService("eufy_clean", "remote_move", data);
   }
 }
 

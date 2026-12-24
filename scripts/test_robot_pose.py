@@ -15,15 +15,14 @@ dl.bootstrap_eufy_modules()
 from eufy_clean.api.map_stream import (  # noqa: E402
     MapData,
     MapStreamHandler,
-    _dock_cm_from_info,
-    _rotated_point,
-    render_settings_from_options,
     _append_path_point,
     _crop_to_content,
-    _floor_leaked_past_walls,
-    _map_pixel_value,
+    _dock_cm_from_info,
     _exact_path_point,
+    _floor_leaked_past_walls,
     _pose_on_map,
+    _rotated_point,
+    render_settings_from_options,
     stream_pb2,
     try_extract_restricted_zone,
 )
@@ -75,6 +74,7 @@ def main() -> None:
     live = MapStreamHandler(rotation=0)
     live.map_data = house
     import json
+
     body = json.dumps(
         {"payload": {"data": {"channel_id": 7, "data": pose_hex}}}
     ).encode()
@@ -138,7 +138,9 @@ def main() -> None:
     canvas.paste((100, 150, 200), (30, 20, 50, 40))
     cropped = _crop_to_content(canvas, (30, 30, 30))
     assert cropped.size == (20 + 32, 20 + 32)
-    tight = render_settings_from_options({"icon_scale": 0.01, "path_spacing": 9})["style"]
+    tight = render_settings_from_options({"icon_scale": 0.01, "path_spacing": 9})[
+        "style"
+    ]
     assert tight["icon_scale"] == 0.01
     assert tight["path_spacing"] == 8.0
     import base64
@@ -147,9 +149,9 @@ def main() -> None:
     from eufy_clean.api.map_stream import (
         picture_rect_to_quad,
         picture_room_id,
+        picture_to_world,
         render_map_png,
         world_to_picture,
-        picture_to_world,
     )
     from eufy_clean.api.proto_utils import decode_varint, encode_square_clean_command
     from eufy_clean.proto.cloud import control_pb2, map_edit_pb2
@@ -203,7 +205,10 @@ def main() -> None:
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
     frame = frames[0]
     assert frame.rotation == 90 and frame.crop_left > 0
-    wx, wy = frame.origin_x + 20 * frame.resolution, frame.origin_y + 40 * frame.resolution
+    wx, wy = (
+        frame.origin_x + 20 * frame.resolution,
+        frame.origin_y + 40 * frame.resolution,
+    )
     back = picture_to_world(frame, *world_to_picture(frame, wx, wy))
     assert abs(back[0] - wx) <= frame.resolution
     assert abs(back[1] - wy) <= frame.resolution
@@ -247,7 +252,9 @@ def main() -> None:
     )
 
     custom_raw = base64.b64decode(
-        encode_rooms_custom_command([{"id": 2, "suction": "max", "mop": "low", "times": 2}], map_id=7)
+        encode_rooms_custom_command(
+            [{"id": 2, "suction": "max", "mop": "low", "times": 2}], map_id=7
+        )
     )
     clen, cpos = decode_varint(custom_raw, 0)
     custom = map_edit_pb2.MapEditRequest()

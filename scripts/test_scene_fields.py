@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import importlib.util
 import json
 import os
@@ -62,21 +63,24 @@ async def main() -> None:
     username, password = load_credentials()
 
     import types
+
     sys.modules["eufy_clean"] = types.ModuleType("eufy_clean")
     sys.modules["eufy_clean.api"] = types.ModuleType("eufy_clean.api")
     _load_module("eufy_clean.const", COMPONENT_ROOT / "const.py")
-    _load_module("eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py")
+    _load_module(
+        "eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py"
+    )
     _load_module("eufy_clean.api.eufy_api", COMPONENT_ROOT / "api" / "eufy_api.py")
     from eufy_clean.api.eufy_api import EufyCleanApi
     from eufy_clean.api.proto_utils import (
-        decode_scene_list,
-        decode_work_status,
-        decode_varint,
-        decode_protobuf_field,
-        encode_varint,
-        encode_protobuf_field,
-        encode_control_command,
         CONTROL_STOP_TASK,
+        decode_protobuf_field,
+        decode_scene_list,
+        decode_varint,
+        decode_work_status,
+        encode_control_command,
+        encode_protobuf_field,
+        encode_varint,
     )
 
     print("Logging in to Eufy...")
@@ -135,7 +139,7 @@ async def main() -> None:
 
     def on_connect(client, userdata, flags, reason_code, properties):
         if reason_code == 0 or str(reason_code) == "Success":
-            print(f"Connected to MQTT broker")
+            print("Connected to MQTT broker")
             client.subscribe(topic_res)
             client.subscribe(topic_smart)
         else:
@@ -180,8 +184,8 @@ async def main() -> None:
                     except Exception:
                         print(f"    DPS 152 resp: {raw}")
                 elif "177" in dps_data:
-                    print(f"    DPS 177 (error update)")
-        except Exception as e:
+                    print("    DPS 177 (error update)")
+        except Exception:
             pass
 
     def on_disconnect(client, userdata, flags, reason_code, properties):
@@ -197,12 +201,14 @@ async def main() -> None:
     cert_file = key_file = None
 
     if cert_pem and private_key:
-        cert_file = tempfile.NamedTemporaryFile(mode="w", suffix=".pem", delete=False)
-        cert_file.write(cert_pem)
-        cert_file.close()
-        key_file = tempfile.NamedTemporaryFile(mode="w", suffix=".key", delete=False)
-        key_file.write(private_key)
-        key_file.close()
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".pem", delete=False
+        ) as cert_file:
+            cert_file.write(cert_pem)
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".key", delete=False
+        ) as key_file:
+            key_file.write(private_key)
         mqttc.tls_set(certfile=cert_file.name, keyfile=key_file.name)
         mqttc.tls_insecure_set(True)
 
@@ -220,13 +226,15 @@ async def main() -> None:
 
     def send_dps(dps_data: dict) -> None:
         msg_seq[0] += 1
-        payload_inner = json.dumps({
-            "account_id": user_id,
-            "data": dps_data,
-            "device_sn": device_id,
-            "protocol": 2,
-            "t": int(time.time() * 1000),
-        })
+        payload_inner = json.dumps(
+            {
+                "account_id": user_id,
+                "data": dps_data,
+                "device_sn": device_id,
+                "protocol": 2,
+                "t": int(time.time() * 1000),
+            }
+        )
         mqtt_message = {
             "head": {
                 "client_id": client_id,
@@ -265,9 +273,9 @@ async def main() -> None:
         outer = encode_protobuf_field(1, 2, inner)
         return base64.b64encode(encode_varint(len(outer)) + outer).decode()
 
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print("Test 1: method=24 with NO params (just the method)")
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
     responses.clear()
     cmd = build_scene_cmd_no_params()
     print(f"  Payload hex: {base64.b64decode(cmd).hex()}")
@@ -281,9 +289,9 @@ async def main() -> None:
     for field_num in test_fields:
         responses.clear()
         status_changed.clear()
-        print(f"\n{'='*60}")
+        print(f"\n{'=' * 60}")
         print(f"Test: method=24, scene params on field {field_num}")
-        print(f"{'='*60}")
+        print(f"{'=' * 60}")
         cmd = build_scene_cmd_field(field_num)
         raw = base64.b64decode(cmd)
         print(f"  Payload hex: {raw.hex()}")
@@ -305,9 +313,9 @@ async def main() -> None:
         await asyncio.sleep(2)
 
     # Also try: send method=24 on DPS 152 AND scene_id on DPS 182 simultaneously
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print("Test: DPS 152 method=24 + DPS 182 scene_id (simultaneous)")
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
     responses.clear()
     status_changed.clear()
     cmd_152 = build_scene_cmd_no_params()
@@ -317,7 +325,7 @@ async def main() -> None:
     send_dps({"152": cmd_152, "182": cmd_182})
     try:
         await asyncio.wait_for(status_changed.wait(), timeout=8)
-        print(f"  >>> DEVICE STARTED CLEANING! Dual DPS approach works! <<<")
+        print("  >>> DEVICE STARTED CLEANING! Dual DPS approach works! <<<")
         await asyncio.sleep(2)
         stop = encode_control_command(CONTROL_STOP_TASK)
         send_dps({"152": stop})
@@ -325,26 +333,20 @@ async def main() -> None:
     except asyncio.TimeoutError:
         print(f"  Responses: {len(responses)}, no status change")
 
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print("All tests complete.")
 
     mqttc.loop_stop()
-    try:
+    with contextlib.suppress(Exception):
         mqttc.disconnect()
-    except Exception:
-        pass
     await api.close()
 
     if cert_file:
-        try:
+        with contextlib.suppress(Exception):
             os.unlink(cert_file.name)
-        except Exception:
-            pass
     if key_file:
-        try:
+        with contextlib.suppress(Exception):
             os.unlink(key_file.name)
-        except Exception:
-            pass
 
 
 if __name__ == "__main__":

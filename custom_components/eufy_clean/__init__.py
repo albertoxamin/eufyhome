@@ -13,6 +13,7 @@ from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import EufyCleanApi
 from .config_flow import async_register_map_preview
@@ -60,14 +61,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     username = entry.data[CONF_USERNAME]
     password = entry.data[CONF_PASSWORD]
 
-    api = EufyCleanApi(username, password)
+    api = EufyCleanApi(username, password, session=async_get_clientsession(hass))
     coordinator = EufyCleanDataUpdateCoordinator(hass, entry, api)
 
     if not await coordinator.async_setup():
         raise ConfigEntryNotReady("Failed to connect to Eufy Clean API")
 
-    # Perform initial data fetch
-    await coordinator.async_config_entry_first_refresh()
+    # Perform initial data fetch; clean up MQTT clients if startup fails
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except Exception:
+        await coordinator.async_shutdown()
+        raise
 
     hass.data[DOMAIN][entry.entry_id] = coordinator
     entry.async_on_unload(entry.add_update_listener(async_update_options))
@@ -85,19 +90,22 @@ def _devices_for_call(hass: HomeAssistant, call: ServiceCall) -> list[Any]:
         entity_ids = [entity_ids]
     registry = er.async_get(hass)
     found: list[Any] = []
+    seen: set[str] = set()
     for entity_id in entity_ids:
         entity_entry = registry.async_get(entity_id)
         if not entity_entry or not entity_entry.unique_id:
             continue
-        for coordinator in hass.data[DOMAIN].values():
+        for coordinator in hass.data.get(DOMAIN, {}).values():
             if not isinstance(coordinator, EufyCleanDataUpdateCoordinator):
                 continue
             for device_id, device in coordinator.devices.items():
                 if (
                     entity_entry.unique_id == device_id
-                    or entity_entry.unique_id.startswith(device_id)
+                    or entity_entry.unique_id.startswith(f"{device_id}_")
                 ):
-                    found.append(device)
+                    if device_id not in seen:
+                        seen.add(device_id)
+                        found.append(device)
                     break
     return found
 
@@ -138,7 +146,6 @@ async def async_register_services(hass: HomeAssistant) -> None:
 
     async def handle_clean_rooms(call: ServiceCall) -> None:
         """Handle the clean_rooms service call."""
-        entity_ids = call.data.get("entity_id", [])
         room_ids_str = call.data.get(ATTR_ROOM_IDS, "[]")
         clean_times = call.data.get(ATTR_CLEAN_TIMES, 1)
 
@@ -158,68 +165,45 @@ async def async_register_services(hass: HomeAssistant) -> None:
             _LOGGER.error("No valid room IDs provided")
             return
 
-        # Get the entity registry
-        entity_registry = er.async_get(hass)
+        def _as_list(val: Any) -> list[str] | None:
+            if val is None:
+                return None
+            return [val] if isinstance(val, str) else list(val)
 
-        # Find the coordinator for each entity
-        for entity_id in entity_ids if isinstance(entity_ids, list) else [entity_ids]:
-            entity_entry = entity_registry.async_get(entity_id)
-            if not entity_entry:
-                continue
+        suction = _as_list(call.data.get("suction"))
+        mop = _as_list(call.data.get("mop"))
+        kind = _as_list(call.data.get("kind"))
 
-            # Get coordinator from domain data
-            for entry_id, coordinator in hass.data[DOMAIN].items():
-                if isinstance(coordinator, EufyCleanDataUpdateCoordinator):
-                    # Find the device
-                    for device_id, device in coordinator.devices.items():
-                        if (
-                            entity_entry.unique_id == device_id
-                            or entity_entry.unique_id.startswith(device_id)
-                        ):
-                            await device.clean_rooms(
-                                room_ids,
-                                clean_times,
-                                call.data.get("suction"),
-                                call.data.get("mop"),
-                                call.data.get("kind"),
-                            )
-                            _LOGGER.info(
-                                "Started room cleaning for %s: rooms=%s",
-                                entity_id,
-                                room_ids,
-                            )
-                            return
+        for device in _devices_for_call(hass, call):
+            await device.clean_rooms(
+                room_ids,
+                clean_times,
+                suction,
+                mop,
+                kind,
+            )
+            _LOGGER.info(
+                "Started room cleaning for %s: rooms=%s",
+                device.device_id,
+                room_ids,
+            )
 
     async def handle_clean_square(call: ServiceCall) -> None:
         """Handle the clean_square service call."""
-        entity_ids = call.data.get("entity_id", [])
         x = int(call.data[ATTR_SQUARE_X])
         y = int(call.data[ATTR_SQUARE_Y])
         size = int(call.data[ATTR_SQUARE_SIZE])
         clean_times = call.data.get(ATTR_CLEAN_TIMES, 1)
-        entity_registry = er.async_get(hass)
 
-        for entity_id in entity_ids if isinstance(entity_ids, list) else [entity_ids]:
-            entity_entry = entity_registry.async_get(entity_id)
-            if not entity_entry:
-                continue
-            for coordinator in hass.data[DOMAIN].values():
-                if not isinstance(coordinator, EufyCleanDataUpdateCoordinator):
-                    continue
-                for device_id, device in coordinator.devices.items():
-                    if (
-                        entity_entry.unique_id == device_id
-                        or entity_entry.unique_id.startswith(device_id)
-                    ):
-                        await device.clean_square(x, y, size, clean_times)
-                        _LOGGER.info(
-                            "Started square clean for %s: centre=(%s,%s) side=%s",
-                            entity_id,
-                            x,
-                            y,
-                            size,
-                        )
-                        return
+        for device in _devices_for_call(hass, call):
+            await device.clean_square(x, y, size, clean_times)
+            _LOGGER.info(
+                "Started square clean for %s: centre=(%s,%s) side=%s",
+                device.device_id,
+                x,
+                y,
+                size,
+            )
 
     async def handle_map_point(call: ServiceCall) -> dict[str, Any]:
         """Return the room and zone under a picture point."""
@@ -264,66 +248,58 @@ async def async_register_services(hass: HomeAssistant) -> None:
                 )
             ]
         x1, y1, x2, y2 = areas[0]
-        await devices[0].clean_area(
-            x1,
-            y1,
-            x2,
-            y2,
-            call.data.get(ATTR_CLEAN_TIMES, 1),
-            call.data.get("suction"),
-            call.data.get("mop"),
-            call.data.get("kind"),
-            areas=areas,
-        )
+        for device in devices:
+            await device.clean_area(
+                x1,
+                y1,
+                x2,
+                y2,
+                call.data.get(ATTR_CLEAN_TIMES, 1),
+                call.data.get("suction"),
+                call.data.get("mop"),
+                call.data.get("kind"),
+                areas=areas,
+            )
 
     async def handle_set_zones(call: ServiceCall) -> None:
         """Replace no-go and no-mop zones from picture rectangles."""
-        devices = _devices_for_call(hass, call)
-        if not devices:
-            return
-        await devices[0].set_zones(
-            list(call.data.get("nogo") or []),
-            list(call.data.get("nomop") or []),
-        )
+        nogo = list(call.data.get("nogo") or [])
+        nomop = list(call.data.get("nomop") or [])
+        for device in _devices_for_call(hass, call):
+            await device.set_zones(nogo, nomop)
 
     async def handle_start_scene(call: ServiceCall) -> None:
         """Start one scenario stored on the robot."""
-        devices = _devices_for_call(hass, call)
-        if devices:
-            await devices[0].start_scene(int(call.data["scene_id"]))
+        scene_id = int(call.data["scene_id"])
+        for device in _devices_for_call(hass, call):
+            await device.start_scene(scene_id)
 
     async def handle_station(call: ServiceCall) -> None:
         """Run one station control."""
-        devices = _devices_for_call(hass, call)
-        if not devices:
-            return
         action = call.data["action"]
-        device = devices[0]
-        if action == "wash":
-            await device.station_wash_mop()
-        elif action == "dry":
-            await device.station_dry_mop()
-        elif action == "empty":
-            await device.station_empty_dust()
-        else:
-            await device.station_stop()
+        for device in _devices_for_call(hass, call):
+            if action == "wash":
+                await device.station_wash_mop()
+            elif action == "dry":
+                await device.station_dry_mop()
+            elif action == "empty":
+                await device.station_empty_dust()
+            else:
+                await device.station_stop()
 
     async def handle_start_clean(call: ServiceCall) -> None:
         """Start a whole-home clean with a pass count."""
-        devices = _devices_for_call(hass, call)
-        if devices:
-            await devices[0].start(
-                int(call.data.get(ATTR_CLEAN_TIMES, 1)),
-                call.data.get("edge_mop") if "edge_mop" in call.data else None,
-            )
+        clean_times = int(call.data.get(ATTR_CLEAN_TIMES, 1))
+        edge_mop = call.data.get("edge_mop") if "edge_mop" in call.data else None
+        for device in _devices_for_call(hass, call):
+            await device.start(clean_times, edge_mop)
 
     async def handle_remote(call: ServiceCall) -> None:
         """Drive the robot one direction, or brake."""
-        devices = _devices_for_call(hass, call)
-        if devices:
-            await devices[0].remote_move(
-                call.data["direction"], bool(call.data.get("start"))
-            )
+        direction = call.data["direction"]
+        start = bool(call.data.get("start"))
+        for device in _devices_for_call(hass, call):
+            await device.remote_move(direction, start)
 
     # Only register if not already registered
     if not hass.services.has_service(DOMAIN, SERVICE_CLEAN_ROOMS):
@@ -339,11 +315,18 @@ async def async_register_services(hass: HomeAssistant) -> None:
                         vol.All(vol.Coerce(int), vol.Range(min=1, max=3)),
                         [vol.All(vol.Coerce(int), vol.Range(min=1, max=3))],
                     ),
-                    vol.Optional("suction"): [
-                        vol.In(("quiet", "standard", "turbo", "max"))
-                    ],
-                    vol.Optional("mop"): [vol.In(("low", "medium", "high"))],
-                    vol.Optional("kind"): [vol.In(("vacuum", "mop", "both"))],
+                    vol.Optional("suction"): vol.Any(
+                        vol.In(("quiet", "standard", "turbo", "max")),
+                        [vol.In(("quiet", "standard", "turbo", "max"))],
+                    ),
+                    vol.Optional("mop"): vol.Any(
+                        vol.In(("low", "medium", "high")),
+                        [vol.In(("low", "medium", "high"))],
+                    ),
+                    vol.Optional("kind"): vol.Any(
+                        vol.In(("vacuum", "mop", "both")),
+                        [vol.In(("vacuum", "mop", "both"))],
+                    ),
                 }
             ),
         )

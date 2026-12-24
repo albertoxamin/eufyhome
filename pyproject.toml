@@ -1,6 +1,6 @@
 [project]
 name = "eufyhome"
-version = "1.1.1"
+version = "1.6.0"
 description = "Home Assistant integration for Eufy Clean robot vacuums"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -48,6 +48,8 @@ ignore = [
     "E501",   # line too long (handled by formatter)
     "B008",   # do not perform function calls in argument defaults
     "ARG001", # unused function argument (common in HA callbacks)
+    "ARG002", # unused method argument (common in HA entity / MQTT callbacks)
+    "ARG004", # unused static method argument (common in HA config flow overrides)
 ]
 
 [tool.ruff.lint.isort]

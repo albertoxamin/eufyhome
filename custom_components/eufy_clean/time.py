@@ -7,14 +7,15 @@ from typing import Any
 
 from homeassistant.components.time import TimeEntity
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api.controllers import BaseDevice
-from .const import DOMAIN, EUFY_CLEAN_DEVICES, MANUFACTURER
+from .const import DOMAIN
 from .coordinator import EufyCleanDataUpdateCoordinator
+from .entity import build_device_info
 
 
 async def async_setup_entry(
@@ -33,22 +34,11 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-def _make_device_info(device: BaseDevice) -> DeviceInfo:
-    """Build DeviceInfo for a device."""
-    model_name = EUFY_CLEAN_DEVICES.get(device.device_model, device.device_model)
-    return DeviceInfo(
-        identifiers={(DOMAIN, device.device_id)},
-        name=device.device_name or f"Eufy {model_name}",
-        manufacturer=MANUFACTURER,
-        model=model_name,
-        sw_version=device.device_model,
-    )
-
-
 class EufyCleanDndTime(CoordinatorEntity[EufyCleanDataUpdateCoordinator], TimeEntity):
     """Start or end time for Do Not Disturb."""
 
     _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(
         self,
@@ -67,7 +57,7 @@ class EufyCleanDndTime(CoordinatorEntity[EufyCleanDataUpdateCoordinator], TimeEn
         else:
             self._attr_name = "Do Not Disturb end"
             self._attr_icon = "mdi:clock-end"
-        self._attr_device_info = _make_device_info(device)
+        self._attr_device_info = build_device_info(device)
 
     def _schedule(self) -> dict[str, Any]:
         """Return the stored Do Not Disturb schedule."""

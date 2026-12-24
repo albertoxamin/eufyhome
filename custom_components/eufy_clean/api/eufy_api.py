@@ -14,32 +14,60 @@ from .proto_utils import decode_clean_param
 
 _LOGGER = logging.getLogger(__name__)
 
+REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=30)
+_AUTH_ERROR_CODES = frozenset({401, 403, 100001, 26006})
+
+
+class EufyCleanAuthError(Exception):
+    """Raised when Eufy Clean authentication fails or expires."""
+
+
+class EufyCleanConnectionError(Exception):
+    """Raised when Eufy Clean API cannot be reached."""
+
+
+def _check_auth_response(status: int, result: Any) -> None:
+    """Raise EufyCleanAuthError if HTTP status or payload indicates auth failure."""
+    if status in (401, 403):
+        raise EufyCleanAuthError(f"Authentication failed (HTTP {status})")
+    if isinstance(result, dict):
+        code = result.get("code", result.get("res_code"))
+        if code in _AUTH_ERROR_CODES:
+            raise EufyCleanAuthError(
+                f"Authentication failed (code {code}): {result.get('msg') or result.get('message', '')}"
+            )
+
 
 class EufyCleanApi:
     """Eufy Clean API client."""
 
-    def __init__(self, username: str, password: str) -> None:
+    def __init__(
+        self,
+        username: str,
+        password: str,
+        session: aiohttp.ClientSession | None = None,
+    ) -> None:
         """Initialize the API client."""
         self._username = username
         self._password = password
         self._openudid = secrets.token_hex(16)
-        self._session: aiohttp.ClientSession | None = None
+        self._session: aiohttp.ClientSession | None = session
+        self._owns_session = session is None
         self._access_token: str | None = None
         self._user_info: dict[str, Any] | None = None
         self._mqtt_credentials: dict[str, Any] | None = None
-        self._cloud_devices: list[dict[str, Any]] = []
-        self._mqtt_devices: list[dict[str, Any]] = []
         self._eufy_devices: list[dict[str, Any]] = []
 
     async def _get_session(self) -> aiohttp.ClientSession:
         """Get or create aiohttp session."""
         if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession()
+            self._session = aiohttp.ClientSession(timeout=REQUEST_TIMEOUT)
+            self._owns_session = True
         return self._session
 
     async def close(self) -> None:
-        """Close the API session."""
-        if self._session and not self._session.closed:
+        """Close the API session if owned by this client."""
+        if self._owns_session and self._session and not self._session.closed:
             await self._session.close()
 
     async def login(self) -> dict[str, Any]:
@@ -73,25 +101,32 @@ class EufyCleanApi:
                 "https://home-api.eufylife.com/v1/user/email/login",
                 headers=headers,
                 json=data,
+                timeout=REQUEST_TIMEOUT,
             ) as resp:
-                if resp.status != 200:
+                if resp.status in (401, 403):
                     text = await resp.text()
                     _LOGGER.error(
-                        "Login failed with status %s: %s", resp.status, text
+                        "Login rejected with status %s: %s", resp.status, text
                     )
-                    raise Exception(
+                    raise EufyCleanAuthError(
+                        f"Login rejected with status {resp.status}"
+                    )
+                if resp.status != 200:
+                    text = await resp.text()
+                    _LOGGER.error("Login failed with status %s: %s", resp.status, text)
+                    raise EufyCleanConnectionError(
                         f"Login failed with status {resp.status}: {text}"
                     )
                 result = await resp.json(content_type=None)
-                if result.get("access_token"):
+                if isinstance(result, dict) and result.get("access_token"):
                     self._access_token = result["access_token"]
                     _LOGGER.info("Eufy login successful")
                 else:
                     _LOGGER.error("Login failed: %s", result)
-                    raise Exception(f"Login failed: {result}")
-        except aiohttp.ClientError as err:
+                    raise EufyCleanAuthError(f"Login failed: {result}")
+        except (aiohttp.ClientError, TimeoutError) as err:
             _LOGGER.error("Login failed: %s", err)
-            raise
+            raise EufyCleanConnectionError(f"Login failed: {err}") from err
 
         # Get user info
         await self._get_user_info()
@@ -125,17 +160,20 @@ class EufyCleanApi:
             async with session.get(
                 "https://api.eufylife.com/v1/user/user_center_info",
                 headers=headers,
+                timeout=REQUEST_TIMEOUT,
             ) as resp:
+                _check_auth_response(resp.status, None)
                 result = await resp.json(content_type=None)
+                _check_auth_response(resp.status, result)
                 self._user_info = result
                 if result.get("user_center_id"):
                     self._user_info["gtoken"] = hashlib.md5(
                         result["user_center_id"].encode()
                     ).hexdigest()
                 _LOGGER.debug("Got user info")
-        except aiohttp.ClientError as err:
+        except (aiohttp.ClientError, TimeoutError) as err:
             _LOGGER.error("Failed to get user info: %s", err)
-            raise
+            raise EufyCleanConnectionError(f"Failed to get user info: {err}") from err
 
     async def _get_mqtt_credentials(self) -> None:
         """Get MQTT credentials."""
@@ -159,13 +197,18 @@ class EufyCleanApi:
             async with session.post(
                 "https://aiot-clean-api-pr.eufylife.com/app/devicemanage/get_user_mqtt_info",
                 headers=headers,
+                timeout=REQUEST_TIMEOUT,
             ) as resp:
+                _check_auth_response(resp.status, None)
                 result = await resp.json(content_type=None)
+                _check_auth_response(resp.status, result)
                 self._mqtt_credentials = result.get("data", {})
                 _LOGGER.debug("Got MQTT credentials")
-        except aiohttp.ClientError as err:
+        except (aiohttp.ClientError, TimeoutError) as err:
             _LOGGER.error("Failed to get MQTT credentials: %s", err)
-            raise
+            raise EufyCleanConnectionError(
+                f"Failed to get MQTT credentials: {err}"
+            ) from err
 
     async def get_cloud_devices(self) -> list[dict[str, Any]]:
         """Get devices from Eufy Cloud API."""
@@ -187,14 +230,17 @@ class EufyCleanApi:
             async with session.get(
                 "https://api.eufylife.com/v1/device/v2",
                 headers=headers,
+                timeout=REQUEST_TIMEOUT,
             ) as resp:
+                _check_auth_response(resp.status, None)
                 result = await resp.json(content_type=None)
+                _check_auth_response(resp.status, result)
                 data = result.get("data", result)
                 devices = data.get("devices", [])
                 self._eufy_devices = devices
                 _LOGGER.info("Found %d devices via Eufy Cloud", len(devices))
                 return devices
-        except aiohttp.ClientError as err:
+        except (aiohttp.ClientError, TimeoutError) as err:
             _LOGGER.error("Failed to get cloud devices: %s", err)
             return []
 
@@ -221,8 +267,11 @@ class EufyCleanApi:
                 "https://aiot-clean-api-pr.eufylife.com/app/devicerelation/get_device_list",
                 headers=headers,
                 json={"attribute": 3},
+                timeout=REQUEST_TIMEOUT,
             ) as resp:
+                _check_auth_response(resp.status, None)
                 result = await resp.json(content_type=None)
+                _check_auth_response(resp.status, result)
                 data = result.get("data", result)
 
                 devices = []
@@ -232,7 +281,7 @@ class EufyCleanApi:
 
                 _LOGGER.info("Found %d devices via MQTT API", len(devices))
                 return devices
-        except aiohttp.ClientError as err:
+        except (aiohttp.ClientError, TimeoutError) as err:
             _LOGGER.error("Failed to get MQTT devices: %s", err)
             return []
 
@@ -274,7 +323,6 @@ class EufyCleanApi:
                 }
             )
 
-        self._mqtt_devices = all_devices
         return all_devices
 
     def _device_supports_clean_type(
@@ -346,17 +394,21 @@ class EufyCleanApi:
                 "https://aiot-clean-api-pr.eufylife.com/app/things/get_product_data_point",
                 headers=headers,
                 json={"code": device_model},
+                timeout=REQUEST_TIMEOUT,
             ) as resp:
+                _check_auth_response(resp.status, None)
                 result = await resp.json(content_type=None)
+                _check_auth_response(resp.status, result)
                 if resp.status == 200:
                     _LOGGER.debug("Got device properties for %s", device_model)
                     return result.get("data", result)
                 _LOGGER.error(
                     "Failed to get device properties for %s: %s",
-                    device_model, result,
+                    device_model,
+                    result,
                 )
                 return None
-        except aiohttp.ClientError as err:
+        except (aiohttp.ClientError, TimeoutError) as err:
             _LOGGER.error("Failed to get device properties: %s", err)
             return None
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import importlib.util
 import json
 import os
@@ -55,7 +56,6 @@ def load_credentials() -> tuple[str, str]:
 
 
 async def main() -> None:
-    import aiohttp
     import types
 
     username, password = load_credentials()
@@ -63,7 +63,9 @@ async def main() -> None:
     sys.modules["eufy_clean"] = types.ModuleType("eufy_clean")
     sys.modules["eufy_clean.api"] = types.ModuleType("eufy_clean.api")
     _load_module("eufy_clean.const", COMPONENT_ROOT / "const.py")
-    _load_module("eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py")
+    _load_module(
+        "eufy_clean.api.proto_utils", COMPONENT_ROOT / "api" / "proto_utils.py"
+    )
     _load_module("eufy_clean.api.eufy_api", COMPONENT_ROOT / "api" / "eufy_api.py")
     from eufy_clean.api.eufy_api import EufyCleanApi
 
@@ -95,10 +97,8 @@ async def main() -> None:
         value = dps[key]
         if isinstance(value, str) and len(value) > 100:
             raw_size = 0
-            try:
+            with contextlib.suppress(Exception):
                 raw_size = len(base64.b64decode(value))
-            except Exception:
-                pass
             print(f"  DPS {key:>4s}: str({len(value)} chars, ~{raw_size}B decoded)")
         elif isinstance(value, str):
             print(f"  DPS {key:>4s}: {value!r}")
@@ -135,7 +135,7 @@ async def main() -> None:
         (OUTPUT_DIR / "get_device_list_full.json").write_text(
             json.dumps(result, indent=2, default=str)
         )
-        print(f"  Saved full response to get_device_list_full.json")
+        print("  Saved full response to get_device_list_full.json")
         # Print structure (keys at each level)
         data = result.get("data", result)
         if data.get("devices"):
@@ -144,7 +144,7 @@ async def main() -> None:
             dev = dev_obj.get("device", dev_obj)
             print(f"  Inner device keys: {list(dev.keys())}")
             # Check for map-related keys
-            for k in dev.keys():
+            for k in dev:
                 if "map" in k.lower() or "floor" in k.lower() or "room" in k.lower():
                     print(f"    >>> Map-related key: {k} = {dev[k]!r:.200s}")
 
@@ -232,7 +232,9 @@ async def main() -> None:
                             if resp_data:
                                 first = resp_data[0]
                                 if isinstance(first, dict):
-                                    print(f"         First item keys: {list(first.keys())[:20]}")
+                                    print(
+                                        f"         First item keys: {list(first.keys())[:20]}"
+                                    )
                     found_endpoints.append(endpoint)
                 else:
                     print(f"  [---] {endpoint}  (code={code})")

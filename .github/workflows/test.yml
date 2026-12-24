@@ -22,13 +22,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements_test.txt
 
-      # Lint is scoped to tests/: the integration and scripts carry
-      # pre-existing ruff debt, and the generated protobuf files are
-      # excluded from linting in pyproject.toml.
-      - name: Lint tests
+      - name: Lint
         run: |
-          ruff check tests
-          ruff format --check tests
+          ruff check custom_components scripts tests
+          ruff format --check custom_components scripts tests
 
       - name: Test
         run: pytest tests/ -q

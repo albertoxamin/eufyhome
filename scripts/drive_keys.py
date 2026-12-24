@@ -20,6 +20,8 @@ import time
 import tty
 
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent))
+import contextlib
+
 import download_map_p2p as dl  # noqa: E402
 
 LABELS = {
@@ -71,15 +73,18 @@ def main() -> None:
 
     import paho.mqtt.client as mqtt
 
-    client = mqtt.Client(callback_api_version=mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
+    client = mqtt.Client(
+        callback_api_version=mqtt.CallbackAPIVersion.VERSION2, client_id=client_id
+    )
     cert_pem = creds.get("certificate_pem", "")
     private_key = creds.get("private_key", "")
     files = []
     if cert_pem and private_key:
         for suffix, body in ((".pem", cert_pem), (".key", private_key)):
-            handle = tempfile.NamedTemporaryFile(mode="w", suffix=suffix, delete=False)
-            handle.write(body)
-            handle.close()
+            with tempfile.NamedTemporaryFile(
+                mode="w", suffix=suffix, delete=False
+            ) as handle:
+                handle.write(body)
             files.append(handle.name)
         client.tls_set(certfile=files[0], keyfile=files[1])
         client.tls_insecure_set(True)
@@ -133,7 +138,13 @@ def main() -> None:
     def send(direction: str, start: bool = False) -> None:
         if start and direction != "brake":
             publish({"152": encode_control_command(5)})
-        publish({"155": {"forward": 1, "back": 2, "left": 3, "right": 4, "brake": 0}[direction]})
+        publish(
+            {
+                "155": {"forward": 1, "back": 2, "left": 3, "right": 4, "brake": 0}[
+                    direction
+                ]
+            }
+        )
         if direction == "brake" and start:
             publish({"152": encode_control_command(16)})
 
@@ -165,9 +176,8 @@ def main() -> None:
             if not ready:
                 continue
             char = os.read(fd, 1).decode("latin1")
-            if char == "\x1b":
-                if select.select([fd], [], [], 0.05)[0]:
-                    char += os.read(fd, 2).decode("latin1")
+            if char == "\x1b" and select.select([fd], [], [], 0.05)[0]:
+                char += os.read(fd, 2).decode("latin1")
             if char in ("q", "\x03"):
                 break
             direction = ARROWS.get(char)
@@ -189,10 +199,8 @@ def main() -> None:
         client.loop_stop()
         client.disconnect()
         for path in files:
-            try:
+            with contextlib.suppress(OSError):
                 os.unlink(path)
-            except OSError:
-                pass
         print("\nStopped.")
 
 
