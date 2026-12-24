@@ -1105,7 +1105,10 @@ class MqttDevice(BaseDevice):
 
             client_id = f"android-{self._mqtt_credentials.get('app_name', 'eufy_home')}-eufy_android_{self._openudid}_{self._mqtt_credentials.get('user_id', '')}"
 
-            self._mqtt_client = mqtt_client.Client(client_id=client_id)
+            self._mqtt_client = mqtt_client.Client(
+                callback_api_version=mqtt_client.CallbackAPIVersion.VERSION2,
+                client_id=client_id,
+            )
 
             # Set up verified TLS with client certificate off the event loop
             cert_pem = self._mqtt_credentials.get("certificate_pem", "")
@@ -1140,9 +1143,9 @@ class MqttDevice(BaseDevice):
         except Exception as err:
             _LOGGER.error("Failed to connect MQTT: %s", err)
 
-    def _on_connect(self, client, userdata, flags, rc):
+    def _on_connect(self, client, userdata, flags, reason_code, properties=None):
         """Handle MQTT connection."""
-        if rc == 0:
+        if reason_code == 0:
             _LOGGER.info("Connected to MQTT broker")
             self._connected = True
 
@@ -1156,7 +1159,7 @@ class MqttDevice(BaseDevice):
             client.subscribe(topic_smart)
             _LOGGER.debug("Subscribed to %s, %s, %s", topic_res, topic_biz, topic_smart)
         else:
-            _LOGGER.error("MQTT connection failed with code %d", rc)
+            _LOGGER.error("MQTT connection failed: %s", reason_code)
 
     def _update_map_tracking(self) -> None:
         """Sync live trail accumulation with the current work status."""
@@ -1198,10 +1201,12 @@ class MqttDevice(BaseDevice):
         except Exception as err:
             _LOGGER.error("Error processing MQTT message: %s", err)
 
-    def _on_disconnect(self, client, userdata, rc):
+    def _on_disconnect(
+        self, client, userdata, disconnect_flags, reason_code, properties=None
+    ):
         """Handle MQTT disconnection."""
         self._connected = False
-        _LOGGER.warning("Disconnected from MQTT broker with code %d", rc)
+        _LOGGER.warning("Disconnected from MQTT broker: %s", reason_code)
 
     async def update(self, prefetched_dps: dict[str, Any] | None = None) -> None:
         """Update device data via HTTP API or prefetched coordinator DPS."""

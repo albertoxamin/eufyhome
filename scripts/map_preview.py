@@ -156,7 +156,7 @@ def floor_from_png(path: Path):
     width, height = image.size
     pv = [0] * (width * height)
     room = [0] * (width * height)
-    pixels = list(image.getdata())
+    pixels = list(image.get_flattened_data())
     for y in range(height):
         src_y = height - 1 - y
         for x in range(width):

@@ -651,7 +651,7 @@ def _content_crop_box(
     """Box that keeps ``margin`` pixels past non-background pixels."""
     width, height = img.size
     min_x, min_y, max_x, max_y = width, height, -1, -1
-    for index, pixel in enumerate(img.getdata()):
+    for index, pixel in enumerate(img.get_flattened_data()):
         if pixel == background:
             continue
         x, y = index % width, index // width

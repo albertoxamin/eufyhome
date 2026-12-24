@@ -147,14 +147,46 @@ async def test_mqtt_tls_verified_and_disconnect_cleans_certs() -> None:
         MagicMock(),
     )
 
-    with patch("paho.mqtt.client.Client", return_value=fake_client):
+    with patch("paho.mqtt.client.Client", return_value=fake_client) as mock_client_cls:
         await dev.connect()
 
+    import paho.mqtt.client as mqtt_client
+    from paho.mqtt.packettypes import PacketTypes
+    from paho.mqtt.reasoncodes import ReasonCode
+
+    assert (
+        mock_client_cls.call_args.kwargs["callback_api_version"]
+        is mqtt_client.CallbackAPIVersion.VERSION2
+    )
     fake_client.tls_set.assert_called_once()
     fake_client.tls_insecure_set.assert_not_called()
     cert_path, key_path = dev._cert_path, dev._key_path
     assert cert_path and os.path.exists(cert_path)
     assert key_path and os.path.exists(key_path)
+
+    dev._on_connect(
+        fake_client, None, {}, ReasonCode(PacketTypes.CONNACK, aName="Success"), None
+    )
+    assert dev._connected is True
+    assert fake_client.subscribe.call_count == 3
+
+    dev._on_disconnect(
+        fake_client,
+        None,
+        {},
+        ReasonCode(PacketTypes.DISCONNECT, aName="Normal disconnection"),
+        None,
+    )
+    assert dev._connected is False
+
+    dev._on_connect(
+        fake_client,
+        None,
+        {},
+        ReasonCode(PacketTypes.CONNACK, aName="Not authorized"),
+        None,
+    )
+    assert dev._connected is False
 
     await dev.disconnect()
     fake_client.disconnect.assert_called_once()
