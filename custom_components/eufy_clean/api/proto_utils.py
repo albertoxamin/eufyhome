@@ -1023,22 +1023,22 @@ def decode_clean_param(base64_value: str) -> dict[str, Any] | None:
                         result["clean_type"] = v
                     elif f == 1 and wt == 2 and isinstance(v, bytes):
                         fi, _, vi, _ = decode_protobuf_field(v, 0)
-                        if fi == 1:
-                            result["clean_type"] = vi
+                        result["clean_type"] = vi if fi == 1 else 0
                     elif f == 3 and wt == 2 and isinstance(v, bytes):
                         fi, _, vi, _ = decode_protobuf_field(v, 0)
-                        if fi == 1:
-                            result["clean_extent"] = vi
+                        result["clean_extent"] = vi if fi == 1 else 0
                     elif f == 4 and wt == 2 and isinstance(v, bytes):
+                        mop_level = 0
                         mop_pos = 0
                         while mop_pos < len(v):
                             fi, _, vi, mop_pos = decode_protobuf_field(v, mop_pos)
                             if fi is None:
                                 break
                             if fi == 1:
-                                result["mop_level"] = vi
+                                mop_level = vi
                             elif fi == 2:
                                 result["corner_clean"] = vi
+                        result["mop_level"] = mop_level
                     elif f == 7 and wt == 0:
                         result["clean_times"] = v
                 break
