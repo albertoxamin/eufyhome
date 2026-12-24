@@ -156,11 +156,11 @@ def floor_from_png(path: Path):
     width, height = image.size
     pv = [0] * (width * height)
     room = [0] * (width * height)
-    pixels = list(image.get_flattened_data())
+    pixels = image.load()
     for y in range(height):
         src_y = height - 1 - y
         for x in range(width):
-            color = pixels[y * width + x]
+            color = pixels[x, y]
             i = src_y * width + x
             rid = _PNG_FLOOR.get(color)
             if rid is not None:
