@@ -165,13 +165,22 @@ async def async_register_services(hass: HomeAssistant) -> None:
             _LOGGER.error("No valid room IDs provided")
             return
 
+        def _as_list(val: Any) -> list[str] | None:
+            if val is None:
+                return None
+            return [val] if isinstance(val, str) else list(val)
+
+        suction = _as_list(call.data.get("suction"))
+        mop = _as_list(call.data.get("mop"))
+        kind = _as_list(call.data.get("kind"))
+
         for device in _devices_for_call(hass, call):
             await device.clean_rooms(
                 room_ids,
                 clean_times,
-                call.data.get("suction"),
-                call.data.get("mop"),
-                call.data.get("kind"),
+                suction,
+                mop,
+                kind,
             )
             _LOGGER.info(
                 "Started room cleaning for %s: rooms=%s",
@@ -306,11 +315,18 @@ async def async_register_services(hass: HomeAssistant) -> None:
                         vol.All(vol.Coerce(int), vol.Range(min=1, max=3)),
                         [vol.All(vol.Coerce(int), vol.Range(min=1, max=3))],
                     ),
-                    vol.Optional("suction"): [
-                        vol.In(("quiet", "standard", "turbo", "max"))
-                    ],
-                    vol.Optional("mop"): [vol.In(("low", "medium", "high"))],
-                    vol.Optional("kind"): [vol.In(("vacuum", "mop", "both"))],
+                    vol.Optional("suction"): vol.Any(
+                        vol.In(("quiet", "standard", "turbo", "max")),
+                        [vol.In(("quiet", "standard", "turbo", "max"))],
+                    ),
+                    vol.Optional("mop"): vol.Any(
+                        vol.In(("low", "medium", "high")),
+                        [vol.In(("low", "medium", "high"))],
+                    ),
+                    vol.Optional("kind"): vol.Any(
+                        vol.In(("vacuum", "mop", "both")),
+                        [vol.In(("vacuum", "mop", "both"))],
+                    ),
                 }
             ),
         )
